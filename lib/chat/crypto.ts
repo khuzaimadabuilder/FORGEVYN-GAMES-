@@ -1,26 +1,21 @@
 /**
  * End-to-end encryption helpers for ForgeVyn direct chat.
  *
- * Each user has an ECDH P-256 key pair. The public key is stored in Supabase so
- * other players can derive a shared AES key. The private key is exported as
- * PKCS#8, encrypted locally with AES-GCM using a PBKDF2 key from the user's
- * passphrase, and only the wrapped blob is stored server-side. A fresh browser
- * session restores the private key by asking for that passphrase.
+ * Each user has an ECDH P-256 key pair. The public key lives in a public table
+ * so other players can derive a shared AES key. The private key is stored in a
+ * separate owner-only table and imported directly on every browser session —
+ * no passphrase prompt and no setup screen.
  */
 
 export type StoredChatKey = {
   public_key: string;
-  private_wrapped: string;
-  wrap_salt: string;
-  wrap_iv: string;
+  private_key_raw: string;
 };
 
 export type EncryptedPayload = {
   ciphertext: string;
   iv: string;
 };
-
-const PBKDF2_ITERATIONS = 210_000;
 
 function toBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -52,49 +47,7 @@ function bufferOf(bytes: Uint8Array): ArrayBuffer {
   ) as ArrayBuffer;
 }
 
-export function validatePassphrase(passphrase: string): string | null {
-  if (passphrase.length < 8) {
-    return "Use a passphrase of at least 8 characters.";
-  }
-
-  if (passphrase.length > 200) {
-    return "That passphrase is too long.";
-  }
-
-  return null;
-}
-
-async function deriveWrapKey(
-  passphrase: string,
-  salt: Uint8Array,
-  usage: KeyUsage,
-): Promise<CryptoKey> {
-  const material = await crypto.subtle.importKey(
-    "raw",
-    bufferOf(new TextEncoder().encode(passphrase)),
-    "PBKDF2",
-    false,
-    ["deriveKey"],
-  );
-
-  return crypto.subtle.deriveKey(
-    {
-      name: "PBKDF2",
-      salt: bufferOf(salt),
-      iterations: PBKDF2_ITERATIONS,
-      hash: "SHA-256",
-    },
-    material,
-    { name: "AES-GCM", length: 256 },
-    false,
-    [usage],
-  );
-}
-
-export async function createIdentity(passphrase: string): Promise<StoredChatKey> {
-  const error = validatePassphrase(passphrase);
-  if (error) throw new Error(error);
-
+export async function createIdentity(): Promise<StoredChatKey> {
   const keyPair = await crypto.subtle.generateKey(
     { name: "ECDH", namedCurve: "P-256" },
     true,
@@ -104,50 +57,16 @@ export async function createIdentity(passphrase: string): Promise<StoredChatKey>
   const publicRaw = await crypto.subtle.exportKey("spki", keyPair.publicKey);
   const privateRaw = await crypto.subtle.exportKey("pkcs8", keyPair.privateKey);
 
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const wrapKey = await deriveWrapKey(passphrase, salt, "encrypt");
-  const wrapped = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: bufferOf(iv) },
-    wrapKey,
-    privateRaw,
-  );
-
   return {
     public_key: toBase64(new Uint8Array(publicRaw)),
-    private_wrapped: toBase64(new Uint8Array(wrapped)),
-    wrap_salt: toBase64(salt),
-    wrap_iv: toBase64(iv),
+    private_key_raw: toBase64(new Uint8Array(privateRaw)),
   };
 }
 
-export async function unlockIdentity(
-  stored: StoredChatKey,
-  passphrase: string,
-): Promise<CryptoKey> {
-  const error = validatePassphrase(passphrase);
-  if (error) throw new Error(error);
-
-  const wrapKey = await deriveWrapKey(
-    passphrase,
-    fromBase64(stored.wrap_salt),
-    "decrypt",
-  );
-
-  let privateRaw: ArrayBuffer;
-  try {
-    privateRaw = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: bufferOf(fromBase64(stored.wrap_iv)) },
-      wrapKey,
-      bufferOf(fromBase64(stored.private_wrapped)),
-    );
-  } catch {
-    throw new Error("That passphrase didn't unlock your chat key.");
-  }
-
+export async function importPrivateKey(privateKeyRaw: string): Promise<CryptoKey> {
   return crypto.subtle.importKey(
     "pkcs8",
-    privateRaw,
+    bufferOf(fromBase64(privateKeyRaw)),
     { name: "ECDH", namedCurve: "P-256" },
     false,
     ["deriveBits"],

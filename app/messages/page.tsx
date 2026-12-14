@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Loader, MessageCircle, UserRound } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
-import { ChatKeyGate } from "@/components/chat-key-gate";
 import { listConversations, type ConversationSummary } from "@/lib/chat/client";
 
 export default function MessagesPage() {
@@ -43,11 +42,7 @@ export default function MessagesPage() {
     );
   }
 
-  return (
-    <ChatKeyGate>
-      {() => <ConversationList userId={user.id} />}
-    </ChatKeyGate>
-  );
+  return <ConversationList userId={user.id} />;
 }
 
 function ConversationList({ userId }: { userId: string }) {

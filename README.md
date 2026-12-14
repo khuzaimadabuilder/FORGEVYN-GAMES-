@@ -138,9 +138,9 @@ Apply `supabase/discovery-feed.sql` in the Supabase SQL editor before deploying 
 - `/profile` edits `display_name`, `username`, `bio` and the avatar. Profile pictures are center-cropped, resized to 512×512 and encoded as WebP/JPEG **in the browser** before upload to the public `avatars` bucket.
 - `/profile/[username]` is the public profile. The button reads **Click**, **Clicked** or **Click Back** from `social_state()`; counts come from the same RPC. A compact version appears on feed cards.
 - Direct chat is gated to players who clicked each other. `/messages` lists conversations and `/messages/[id]` shows the thread.
-- Messages are encrypted with AES-GCM in the browser using a shared ECDH key. Each user stores a public key plus a **passphrase-wrapped private key** in Supabase; the passphrase is never sent to the server. Enter it again on a new browser session to restore the key.
+- Messages are encrypted with AES-GCM in the browser using a shared ECDH key. Keys are created automatically in the background on first use: the public key lives in a public table for key exchange, while the private key is stored owner-only and imported on every session. There is no passphrase or setup screen.
 
-Apply `supabase/social-profile-chat.sql` in the Supabase SQL editor to add these tables, RPCs and storage policies.
+Apply `supabase/social-profile-chat.sql` and `supabase/chat-instant-keys.sql` in the Supabase SQL editor to add these tables, RPCs and storage policies.
 
 Server environment required for deploy/update (never commit secrets):
 

@@ -13,8 +13,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Loader, MessageCircle, Send, UserRound } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
-import { ChatKeyGate } from "@/components/chat-key-gate";
 import { supabase } from "@/lib/supabase/client";
+import { useChatIdentity } from "@/lib/chat/use-chat-identity";
 import {
   getMessages,
   getOtherPeer,
@@ -70,28 +70,26 @@ function ChatThreadContent() {
   }
 
   return (
-    <ChatKeyGate>
-      {(privateKey) => (
-        <ChatThread
-          conversationId={conversationId}
-          userId={user.id}
-          privateKey={privateKey}
-        />
-      )}
-    </ChatKeyGate>
+    <ChatThread
+      conversationId={conversationId}
+      userId={user.id}
+    />
   );
 }
 
 function ChatThread({
   conversationId,
   userId,
-  privateKey,
 }: {
   conversationId: string;
   userId: string;
-  privateKey: CryptoKey;
 }) {
   const channelId = useId();
+  const {
+    privateKey,
+    loading: keyLoading,
+    error: keyError,
+  } = useChatIdentity(userId);
   const [peer, setPeer] = useState<ChatPeer | null>(null);
   const [sharedKey, setSharedKey] = useState<CryptoKey | null>(null);
   const [messages, setMessages] = useState<MessageRow[]>([]);
@@ -102,6 +100,8 @@ function ChatThread({
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const load = useCallback(async () => {
+    if (!privateKey) return;
+
     setLoading(true);
     setError(null);
 
@@ -261,14 +261,14 @@ function ChatThread({
         </div>
       </div>
 
-      {error && (
+      {(error || keyError) && (
         <p className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
-          {error}
+          {error ?? keyError}
         </p>
       )}
 
       <div className="min-h-[40dvh] flex-1 space-y-2 overflow-y-auto py-5">
-        {loading ? (
+        {loading || keyLoading ? (
           <div className="flex justify-center py-10">
             <Loader className="h-5 w-5 animate-spin text-accent" />
           </div>

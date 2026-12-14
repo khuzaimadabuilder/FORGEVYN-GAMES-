@@ -1,7 +1,7 @@
 import { supabase } from "@/lib/supabase/client";
 import type { EncryptedPayload, StoredChatKey } from "./crypto";
 
-export type ChatKeyRow = StoredChatKey & { user_id: string };
+export type ChatKeyRow = StoredChatKey & { user_id: string; created_at?: string };
 
 export type ChatPeer = {
   id: string;
@@ -43,31 +43,48 @@ function toPeer(value: unknown): ChatPeer | null {
 }
 
 export async function getChatKey(userId: string): Promise<ChatKeyRow | null> {
+  // Private keys are owner-only in RLS; public keys are read from user_public_keys.
   const { data, error } = await supabase
     .from("user_chat_keys")
-    .select("user_id, public_key, private_wrapped, wrap_salt, wrap_iv, created_at")
+    .select("user_id, private_key_raw, created_at")
     .eq("user_id", userId)
     .maybeSingle();
 
-  if (error || !data) return null;
-  return data as ChatKeyRow;
+  if (error || !data || typeof data.private_key_raw !== "string") return null;
+
+  const publicKey = await getPublicKey(userId);
+  if (!publicKey) return null;
+
+  return {
+    user_id: userId,
+    private_key_raw: data.private_key_raw,
+    public_key: publicKey,
+    created_at: typeof data.created_at === "string" ? data.created_at : undefined,
+  };
 }
 
 export async function saveChatKey(
   userId: string,
   identity: StoredChatKey,
 ): Promise<string | null> {
-  const { error } = await supabase.from("user_chat_keys").upsert({
+  const privateResult = await supabase.from("user_chat_keys").upsert({
     user_id: userId,
-    ...identity,
+    private_key_raw: identity.private_key_raw,
   });
 
-  return error?.message ?? null;
+  if (privateResult.error) return privateResult.error.message;
+
+  const publicResult = await supabase.from("user_public_keys").upsert({
+    user_id: userId,
+    public_key: identity.public_key,
+  });
+
+  return publicResult.error?.message ?? null;
 }
 
 export async function getPublicKey(userId: string): Promise<string | null> {
   const { data, error } = await supabase
-    .from("user_chat_keys")
+    .from("user_public_keys")
     .select("public_key")
     .eq("user_id", userId)
     .maybeSingle();
