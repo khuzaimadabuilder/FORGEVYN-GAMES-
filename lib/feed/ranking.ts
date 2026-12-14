@@ -22,6 +22,7 @@ export type FeedCandidate = {
   saves_count: number;
   created_at: string;
   template_slug: string | null;
+  creator_id: string;
   creator_username: string | null;
   plays: number;
   active_play_seconds: number;

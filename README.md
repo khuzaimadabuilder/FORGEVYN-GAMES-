@@ -133,6 +133,15 @@ The feed only ranks published, non-banned, strict 9:16 games. Ordering is comput
 
 Apply `supabase/discovery-feed.sql` in the Supabase SQL editor before deploying so the `feed_candidates()` and `record_feed_view()` RPCs exist. The client falls back to a published-games query if that migration is not applied.
 
+### Profiles, Clicks and encrypted chat
+
+- `/profile` edits `display_name`, `username`, `bio` and the avatar. Profile pictures are center-cropped, resized to 512×512 and encoded as WebP/JPEG **in the browser** before upload to the public `avatars` bucket.
+- `/profile/[username]` is the public profile. The button reads **Click**, **Clicked** or **Click Back** from `social_state()`; counts come from the same RPC. A compact version appears on feed cards.
+- Direct chat is gated to players who clicked each other. `/messages` lists conversations and `/messages/[id]` shows the thread.
+- Messages are encrypted with AES-GCM in the browser using a shared ECDH key. Each user stores a public key plus a **passphrase-wrapped private key** in Supabase; the passphrase is never sent to the server. Enter it again on a new browser session to restore the key.
+
+Apply `supabase/social-profile-chat.sql` in the Supabase SQL editor to add these tables, RPCs and storage policies.
+
 Server environment required for deploy/update (never commit secrets):
 
 ```text

@@ -46,6 +46,7 @@ function toCandidate(row: CandidateRow): FeedCandidate {
     created_at: stringValue(row.created_at),
     template_slug:
       typeof row.template_slug === "string" ? row.template_slug : null,
+    creator_id: stringValue(row.creator_id),
     creator_username: creatorRow?.username ?? null,
     plays: numberValue(row.plays),
     active_play_seconds: numberValue(row.active_play_seconds),
@@ -61,7 +62,7 @@ async function fallbackCandidates(): Promise<FeedCandidate[]> {
   const { data, error } = await supabase
     .from("games")
     .select(
-      "id, title, description, hashtags, thumbnail_url, game_code, ad_mode, likes_count, saves_count, created_at, creator:profiles!games_creator_id_fkey(username)",
+      "id, title, description, hashtags, thumbnail_url, game_code, ad_mode, likes_count, saves_count, created_at, creator_id, creator:profiles!games_creator_id_fkey(username)",
     )
     .eq("status", "published")
     .eq("is_published", true)

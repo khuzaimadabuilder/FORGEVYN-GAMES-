@@ -1,0 +1,204 @@
+import { supabase } from "@/lib/supabase/client";
+import type { EncryptedPayload, StoredChatKey } from "./crypto";
+
+export type ChatKeyRow = StoredChatKey & { user_id: string };
+
+export type ChatPeer = {
+  id: string;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+};
+
+export type ConversationSummary = {
+  id: string;
+  created_at: string;
+  peer: ChatPeer | null;
+};
+
+export type MessageRow = {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  ciphertext: string;
+  iv: string;
+  created_at: string;
+};
+
+function toPeer(value: unknown): ChatPeer | null {
+  if (!value || typeof value !== "object") return null;
+  const row = Array.isArray(value) ? value[0] : value;
+  if (!row || typeof row !== "object") return null;
+
+  const record = row as Record<string, unknown>;
+  if (typeof record.id !== "string") return null;
+
+  return {
+    id: record.id,
+    username: String(record.username ?? "player"),
+    display_name:
+      typeof record.display_name === "string" ? record.display_name : null,
+    avatar_url: typeof record.avatar_url === "string" ? record.avatar_url : null,
+  };
+}
+
+export async function getChatKey(userId: string): Promise<ChatKeyRow | null> {
+  const { data, error } = await supabase
+    .from("user_chat_keys")
+    .select("user_id, public_key, private_wrapped, wrap_salt, wrap_iv, created_at")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  return data as ChatKeyRow;
+}
+
+export async function saveChatKey(
+  userId: string,
+  identity: StoredChatKey,
+): Promise<string | null> {
+  const { error } = await supabase.from("user_chat_keys").upsert({
+    user_id: userId,
+    ...identity,
+  });
+
+  return error?.message ?? null;
+}
+
+export async function getPublicKey(userId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("user_chat_keys")
+    .select("public_key")
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  return typeof data.public_key === "string" ? data.public_key : null;
+}
+
+export async function createConversation(
+  targetId: string,
+): Promise<{ id: string | null; error: string | null }> {
+  const { data, error } = await supabase.rpc("create_conversation_with", {
+    p_target_id: targetId,
+  });
+
+  return {
+    id: typeof data === "string" ? data : null,
+    error: error?.message ?? null,
+  };
+}
+
+export async function listConversations(
+  userId: string,
+): Promise<ConversationSummary[]> {
+  const { data: mine, error: mineError } = await supabase
+    .from("conversation_participants")
+    .select("conversation_id")
+    .eq("user_id", userId);
+
+  if (mineError || !mine?.length) return [];
+
+  const conversationIds = mine.map((row) => row.conversation_id as string);
+
+  const [conversationsResult, participantsResult] = await Promise.all([
+    supabase
+      .from("conversations")
+      .select("id, created_at")
+      .in("id", conversationIds)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("conversation_participants")
+      .select("conversation_id, user_id")
+      .in("conversation_id", conversationIds),
+  ]);
+
+  const peerIds = [
+    ...new Set(
+      (participantsResult.data ?? [])
+        .filter((row) => row.user_id !== userId)
+        .map((row) => row.user_id as string),
+    ),
+  ];
+
+  const profilesResult = peerIds.length
+    ? await supabase
+        .from("profiles")
+        .select("id, username, display_name, avatar_url")
+        .in("id", peerIds)
+    : { data: [] };
+
+  const profilesById = new Map<string, ChatPeer>();
+  for (const row of profilesResult.data ?? []) {
+    const peer = toPeer(row);
+    if (peer) profilesById.set(peer.id, peer);
+  }
+
+  const peers = new Map<string, ChatPeer>();
+  for (const row of participantsResult.data ?? []) {
+    if (row.user_id === userId) continue;
+    const peer = profilesById.get(row.user_id as string);
+    if (peer) peers.set(row.conversation_id as string, peer);
+  }
+
+  return (conversationsResult.data ?? []).map((row) => ({
+    id: String(row.id),
+    created_at: String(row.created_at),
+    peer: peers.get(String(row.id)) ?? null,
+  }));
+}
+
+export async function getOtherPeer(
+  conversationId: string,
+  userId: string,
+): Promise<ChatPeer | null> {
+  const { data, error } = await supabase
+    .from("conversation_participants")
+    .select("user_id")
+    .eq("conversation_id", conversationId)
+    .neq("user_id", userId)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  return getProfilePeer(data.user_id as string);
+}
+
+async function getProfilePeer(id: string): Promise<ChatPeer | null> {
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("id, username, display_name, avatar_url")
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  return toPeer(data);
+}
+
+export async function getMessages(
+  conversationId: string,
+): Promise<MessageRow[]> {
+  const { data, error } = await supabase
+    .from("messages")
+    .select("id, conversation_id, sender_id, ciphertext, iv, created_at")
+    .eq("conversation_id", conversationId)
+    .order("created_at", { ascending: true })
+    .limit(300);
+
+  if (error || !data) return [];
+  return data as MessageRow[];
+}
+
+export async function sendMessage(input: {
+  conversationId: string;
+  senderId: string;
+  payload: EncryptedPayload;
+}): Promise<string | null> {
+  const { error } = await supabase.from("messages").insert({
+    conversation_id: input.conversationId,
+    sender_id: input.senderId,
+    ciphertext: input.payload.ciphertext,
+    iv: input.payload.iv,
+  });
+
+  return error?.message ?? null;
+}

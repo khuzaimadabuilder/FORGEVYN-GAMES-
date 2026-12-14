@@ -19,6 +19,12 @@ export function SiteNav() {
 
   const links = [
     { href: "/", label: "Feed" },
+    ...(user
+      ? [
+          { href: "/messages", label: "Messages" },
+          { href: "/profile", label: "Profile" },
+        ]
+      : []),
     ...(developer ? [{ href: "/studio", label: "Studio" }] : []),
   ];
 

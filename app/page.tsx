@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import {
   Fragment,
   useCallback,
@@ -35,6 +36,7 @@ import {
 import { injectCrashBridge, logGameCrash } from "@/lib/game-crash";
 import { injectHostBridge } from "@/lib/game-host-bridge";
 import { GameComments } from "@/components/game-comments";
+import { ClickButton } from "@/components/click-button";
 import {
   FORGEVYN_REPORT_REASONS,
   type ForgeVynReportReason,
@@ -733,9 +735,17 @@ function ShortsCard({
         <h3 className="text-lg font-semibold text-white drop-shadow">
           {game.title}
         </h3>
-        <p className="text-xs text-accent">
-          @{game.creator_username ?? "unknown"}
-        </p>
+        <div className="flex items-center gap-2">
+          <Link
+            href={`/profile/${game.creator_username ?? "unknown"}`}
+            className="text-xs text-accent hover:underline"
+          >
+            @{game.creator_username ?? "unknown"}
+          </Link>
+          {game.creator_id && (
+            <ClickButton targetId={game.creator_id} compact />
+          )}
+        </div>
 
         {game.hashtags.length > 0 && (
           <div className="flex flex-wrap gap-1.5">

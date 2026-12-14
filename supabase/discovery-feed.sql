@@ -154,6 +154,8 @@ grant execute on function public.record_game_play(uuid, text, integer) to anon, 
 
 
 -- 5. CANDIDATE RPC ----------------------------------------------------------
+drop function if exists public.feed_candidates();
+
 create or replace function public.feed_candidates()
 returns table (
   id uuid,
@@ -167,6 +169,7 @@ returns table (
   saves_count integer,
   created_at timestamptz,
   template_slug text,
+  creator_id uuid,
   creator_username text,
   plays bigint,
   active_play_seconds bigint,
@@ -192,6 +195,7 @@ as $$
     g.saves_count,
     g.created_at,
     g.template_slug,
+    g.creator_id,
     p.username,
     coalesce(s.plays, 0),
     coalesce(s.active_play_seconds, 0),

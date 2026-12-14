@@ -1,0 +1,220 @@
+"use client";
+
+import { Suspense, useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { ArrowLeft, Loader, MessageCircle, UserRound } from "lucide-react";
+import { useAuth } from "@/components/auth-modal";
+import { ClickButton } from "@/components/click-button";
+import { getPublicKey, createConversation } from "@/lib/chat/client";
+import {
+  getProfileByUsername,
+  getSocialState,
+  type ProfileRow,
+  type SocialState,
+} from "@/lib/social/client";
+
+export default function PublicProfilePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex flex-1 items-center justify-center py-24">
+          <Loader className="h-6 w-6 animate-spin text-accent" />
+        </div>
+      }
+    >
+      <PublicProfileContent />
+    </Suspense>
+  );
+}
+
+function PublicProfileContent() {
+  const params = useParams<{ username: string }>();
+  const router = useRouter();
+  const { user, loading, openAuthModal } = useAuth();
+
+  const [profile, setProfile] = useState<ProfileRow | null>(null);
+  const [social, setSocial] = useState<SocialState | null>(null);
+  const [notFound, setNotFound] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const username = params?.username ?? "";
+
+  const load = useCallback(async () => {
+    if (!username) return;
+
+    const row = await getProfileByUsername(username);
+    if (!row) {
+      setNotFound(true);
+      return;
+    }
+
+    setProfile(row);
+    setSocial(await getSocialState(row.id));
+  }, [username]);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      void load();
+    });
+  }, [load]);
+
+  async function startChat() {
+    if (!user) {
+      openAuthModal("Sign in to message this player.");
+      return;
+    }
+
+    if (!profile) return;
+
+    if (user.id === profile.id) {
+      router.push("/messages");
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+
+    const peerKey = await getPublicKey(profile.id);
+    if (!peerKey) {
+      setError("This player hasn't set up encrypted chat yet.");
+      setBusy(false);
+      return;
+    }
+
+    const result = await createConversation(profile.id);
+    if (result.error || !result.id) {
+      setError(result.error ?? "Could not open a conversation.");
+      setBusy(false);
+      return;
+    }
+
+    router.push(`/messages/${result.id}`);
+  }
+
+  if (loading) {
+    return (
+      <div className="flex flex-1 items-center justify-center py-24">
+        <Loader className="h-6 w-6 animate-spin text-accent" />
+      </div>
+    );
+  }
+
+  if (notFound) {
+    return (
+      <div className="mx-auto w-full max-w-xl px-4 py-20 text-center">
+        <h1 className="text-xl font-semibold text-white">Player not found</h1>
+        <p className="mt-2 text-sm text-slate-400">
+          There is no ForgeVyn profile with that username.
+        </p>
+        <Link
+          href="/"
+          className="mt-6 inline-flex rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-[#04120a]"
+        >
+          Back to feed
+        </Link>
+      </div>
+    );
+  }
+
+  if (!profile) {
+    return (
+      <div className="flex flex-1 items-center justify-center py-24">
+        <Loader className="h-6 w-6 animate-spin text-accent" />
+      </div>
+    );
+  }
+
+  const isSelf = user?.id === profile.id;
+
+  return (
+    <div className="mx-auto w-full max-w-2xl px-4 pb-16 pt-8 sm:px-6">
+      <Link
+        href="/"
+        className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 transition-colors hover:text-accent"
+      >
+        <ArrowLeft className="h-4 w-4" />
+        Back to feed
+      </Link>
+
+      <div className="mt-5 overflow-hidden rounded-3xl border border-white/[0.08] bg-white/[0.03]">
+        <div className="h-24 bg-gradient-to-r from-[#0e1a2e] via-[#0c1d17] to-[#060913]" />
+
+        <div className="px-5 pb-6">
+          <div className="-mt-10 flex flex-wrap items-end justify-between gap-4">
+            <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-2xl border-4 border-[#060913] bg-black/40 text-slate-500">
+              {profile.avatar_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={profile.avatar_url}
+                  alt=""
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <UserRound className="h-8 w-8" />
+              )}
+            </div>
+
+            {!isSelf && (
+              <div className="flex flex-wrap items-center gap-2">
+                <ClickButton targetId={profile.id} showCounts={false} />
+                {social?.clicked && social.clickedYou && (
+                  <button
+                    type="button"
+                    onClick={() => void startChat()}
+                    disabled={busy}
+                    className="inline-flex h-10 items-center gap-2 rounded-xl border border-accent/40 bg-accent/10 px-4 text-sm font-medium text-accent transition-colors hover:bg-accent/15 disabled:opacity-50"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    {busy ? "Opening…" : "Message"}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <h1 className="mt-4 text-2xl font-semibold text-white">
+            {profile.display_name ?? profile.username}
+          </h1>
+          <p className="text-sm text-slate-400">@{profile.username}</p>
+
+          {profile.bio ? (
+            <p className="mt-4 whitespace-pre-wrap text-sm leading-6 text-slate-300">
+              {profile.bio}
+            </p>
+          ) : (
+            <p className="mt-4 text-sm text-slate-500">No bio yet.</p>
+          )}
+
+          <div className="mt-5 flex flex-wrap gap-3 text-xs text-slate-500">
+            <span>
+              <strong className="font-semibold text-slate-200">
+                {social?.clickCount ?? 0}
+              </strong>{" "}
+              clicked
+            </span>
+            <span>
+              <strong className="font-semibold text-slate-200">
+                {social?.clickedByCount ?? 0}
+              </strong>{" "}
+              clicking back
+            </span>
+          </div>
+
+          {error && (
+            <p className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+              {error}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {!user && (
+        <p className="mt-4 text-center text-xs text-slate-500">
+          Sign in to click and message players.
+        </p>
+      )}
+    </div>
+  );
+}

@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
@@ -152,7 +153,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               </Link>
 
               <div className="flex items-center gap-1 sm:gap-3">
-                <SiteNav />
+                <Suspense fallback={<div className="h-9 w-24" aria-hidden="true" />}>
+                  <SiteNav />
+                </Suspense>
 
                 <HeaderAuth />
               </div>
