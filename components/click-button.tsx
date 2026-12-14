@@ -31,15 +31,12 @@ export function ClickButton({
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    if (!user) {
-      setState(EMPTY);
-      return;
-    }
-
+    // Counts are public; signed-out visitors still see them. Only the
+    // click action itself requires sign-in.
     const next = await getSocialState(targetId);
     setState(next);
     onChange?.(next);
-  }, [targetId, user, onChange]);
+  }, [targetId, onChange]);
 
   useEffect(() => {
     queueMicrotask(() => {
