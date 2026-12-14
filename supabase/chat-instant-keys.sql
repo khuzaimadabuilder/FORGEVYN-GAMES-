@@ -9,7 +9,9 @@
 alter table public.user_chat_keys
   add column if not exists private_key_raw text;
 
--- Legacy passphrase-wrapped columns are no longer required.
+-- Legacy passphrase-wrapped columns are no longer required; the public key now
+-- lives in user_public_keys.
+alter table public.user_chat_keys alter column public_key drop not null;
 alter table public.user_chat_keys alter column private_wrapped drop not null;
 alter table public.user_chat_keys alter column wrap_salt drop not null;
 alter table public.user_chat_keys alter column wrap_iv drop not null;
