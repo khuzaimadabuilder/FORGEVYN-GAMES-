@@ -112,13 +112,26 @@ The shared engine and four playable starters are defined in `lib/mcp/mini-engine
 
 Every starter is a single self-contained HTML file with no external scripts. `get_template` returns the identical HTML, already containing the inlined `ForgeVynMini` engine, so deployed games stay within the existing self-contained bundle validation.
 
-Studio has three tabs:
+Studio has four tabs:
 
 - **Rules** — the full rulebook, required workflow, starter templates, ad hooks, allowed events and report reasons. The MCP `get_forgevyn_spec` tool returns this same rulebook.
+- **Starters** — the four playable 9:16 templates and the inlined mini engine.
 - **Game Library** — rename titles, upload/remove thumbnails, publish/unpublish, delete; banned games are locked.
 - **Earnings** — plays, active play time, monetization requests, and the backend-only revenue ledger.
 
 Game reports include **Fake / Clickbait Thumbnail**. Feed ads appear every six games and reward hooks are attributed to the game that requested them. Revenue is calculated only in Supabase SQL/RPC with `NUMERIC` math; clients cannot write balances or payouts.
+
+### Personalized Discovery Feed
+
+The feed only ranks published, non-banned, strict 9:16 games. Ordering is computed from real engagement in `lib/feed/ranking.ts`:
+
+- Active hold time, replays, likes, saves and plays are combined into a quality score; hold time and replays are weighted most heavily.
+- Signed-in viewers get a light boost from their recent likes, saves and high-play-time games/categories/templates. Logged-out and brand-new viewers get a freshness-and-quality blend instead.
+- Every sixth card is a discovery slot for newer or low-play games so new creators get impressions.
+- Recently seen games sink to the bottom using `feed_history` (signed-in) plus local storage (all visitors). Games with repeated spam/clickbait reports are downranked and then filtered entirely at higher counts.
+- `deploy_game` / `update_game` accept an optional `template` slug; it is also inferred from starter-template bundles when omitted.
+
+Apply `supabase/discovery-feed.sql` in the Supabase SQL editor before deploying so the `feed_candidates()` and `record_feed_view()` RPCs exist. The client falls back to a published-games query if that migration is not applied.
 
 Server environment required for deploy/update (never commit secrets):
 

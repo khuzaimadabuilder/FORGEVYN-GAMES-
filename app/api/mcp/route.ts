@@ -2,6 +2,7 @@ import { getAdminSupabase } from "@/lib/supabase/admin";
 import { publicSupabase } from "@/lib/supabase/public";
 import { getTemplatePayload } from "@/lib/mcp/starter-templates";
 import { buildSpec } from "@/lib/mcp/spec-server";
+import { inferTemplateSlug, isStarterTemplateId } from "@/lib/feed/template";
 import {
   FORGEVYN_BUCKET,
   FORGEVYN_RATIO,
@@ -216,6 +217,12 @@ function validateMetadata(args: ToolArgs, requireTitle: boolean) {
   return { title, description };
 }
 
+function readTemplate(args: ToolArgs, code: string): string | null {
+  const raw = args.template;
+  if (isStarterTemplateId(raw)) return raw;
+  return inferTemplateSlug(code);
+}
+
 async function loadQuota(userId: string) {
   const admin = getAdminSupabase();
 
@@ -303,6 +310,7 @@ async function handleDeploy(
     bundle_path: bundlePath,
     aspect_ratio: FORGEVYN_RATIO,
     hashtags: [],
+    template_slug: readTemplate(args, code),
     status: "draft",
     is_published: false,
     version: 1,
@@ -390,6 +398,11 @@ async function handleUpdate(
   }
 
   const nextVersion = num(game.version, 0) + 1;
+  const nextTemplate = isStarterTemplateId(args.template)
+    ? args.template
+    : code !== undefined
+      ? inferTemplateSlug(code)
+      : null;
 
   const { error: updateError } = await admin
     .from("games")
@@ -399,6 +412,7 @@ async function handleUpdate(
       game_code: code ?? game.game_code,
       bundle_path: bundlePath,
       version: nextVersion,
+      ...(nextTemplate ? { template_slug: nextTemplate } : {}),
     })
     .eq("id", gameId)
     .eq("creator_id", auth.userId);

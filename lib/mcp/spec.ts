@@ -283,7 +283,7 @@ export const MCP_TOOLS = [
   {
     name: "deploy_game",
     description:
-      "Validates a self-contained 9:16 HTML/JS game, uploads it to Supabase Storage, creates a draft game owned by the developer, and returns the game id, feed URL and remaining storage.",
+      "Validates a self-contained 9:16 HTML/JS game, uploads it to Supabase Storage, creates a draft game owned by the developer, and returns the game id, feed URL and remaining storage. Pass template when adapting a starter so personalized discovery can group similar games.",
     inputSchema: {
       type: "object",
       required: ["title", "code"],
@@ -304,6 +304,12 @@ export const MCP_TOOLS = [
           type: "string",
           minLength: 1,
           description: "Complete self-contained HTML document for the 9:16 game.",
+        },
+        template: {
+          type: "string",
+          enum: [...STARTER_TEMPLATE_IDS],
+          description:
+            "Optional starter template the game was built from. Used for personalized discovery.",
         },
       },
     },
@@ -328,6 +334,12 @@ export const MCP_TOOLS = [
           type: "string",
           minLength: 1,
           description: "Replacement 9:16 HTML document.",
+        },
+        template: {
+          type: "string",
+          enum: [...STARTER_TEMPLATE_IDS],
+          description:
+            "Optional starter template to tag this game for personalized discovery.",
         },
       },
     },

@@ -2,6 +2,7 @@
 
 import {
   Fragment,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -38,6 +39,9 @@ import {
   FORGEVYN_REPORT_REASONS,
   type ForgeVynReportReason,
 } from "@/lib/mcp/spec";
+import { loadFeed, recordFeedViews } from "@/lib/feed/client";
+import { saveLocalSeen } from "@/lib/feed/history";
+import type { FeedCandidate } from "@/lib/feed/ranking";
 
 /**
  * Discovery Feed
@@ -50,19 +54,7 @@ import {
  *   (a URL opens directly, raw HTML is rendered with srcDoc).
  */
 
-type FeedGame = {
-  id: string;
-  title: string;
-  description: string;
-  hashtags: string[];
-  thumbnail_url: string | null;
-  game_code: string;
-  ad_mode: string;
-  likes_count: number;
-  saves_count: number;
-  created_at: string;
-  creator: { username: string } | null;
-};
+type FeedGame = FeedCandidate;
 
 type ReactionKind = "liked" | "saved";
 
@@ -72,39 +64,11 @@ type ReactionSets = {
   saved: Set<string>;
 };
 
-// PostgREST embeds can come back as an object or a one-element array depending
-// on the query, so normalise before putting rows into state.
-type RawGameRow = Omit<FeedGame, "creator"> & {
-  creator: { username: string } | { username: string }[] | null;
-};
-
-function toFeedGame(row: RawGameRow): FeedGame {
-  const { creator, ...rest } = row;
-  return {
-    ...rest,
-    creator: Array.isArray(creator) ? (creator[0] ?? null) : creator,
-  };
-}
-
-const GAMES_SELECT =
-  "id, title, description, hashtags, thumbnail_url, game_code, ad_mode, likes_count, saves_count, created_at, creator:profiles!games_creator_id_fkey(username)";
-
 const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 const REPORT_REASONS = FORGEVYN_REPORT_REASONS;
 
 type ReportReason = ForgeVynReportReason;
-
-// Pure data fetch (no state) so it can be reused by the load effect and retry.
-function queryGames() {
-  return supabase
-    .from("games")
-    .select(GAMES_SELECT)
-    .eq("status", "published")
-    .eq("is_published", true)
-    .eq("is_banned", false)
-    .order("created_at", { ascending: false });
-}
 
 function formatCount(value: number): string {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
@@ -186,6 +150,7 @@ function reportErrorMessage(error: { code?: string; message?: string }): string 
 
 export default function FeedPage() {
   const { user, openAuthModal } = useAuth();
+  const userId = user?.id ?? null;
 
   const [games, setGames] = useState<FeedGame[]>([]);
   const [loading, setLoading] = useState(true);
@@ -198,83 +163,99 @@ export default function FeedPage() {
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [reactionError, setReactionError] = useState<string | null>(null);
 
-  // Initial load happens inside the effect so state updates stay in one place.
-  useEffect(() => {
-    let cancelled = false;
+  const seenRef = useRef<Set<string>>(new Set());
+  const pendingViewsRef = useRef<Set<string>>(new Set());
+  const viewTimerRef = useRef<number | null>(null);
 
-    async function load() {
-      const { data, error: fetchError } = await queryGames();
-
-      if (cancelled) return;
-
-      if (fetchError) {
-        setError(fetchError.message);
-      } else {
-        const nextGames = ((data ?? []) as RawGameRow[]).map(toFeedGame);
-        setGames(nextGames);
-
-        // feedUrl from the MCP deploy/update tools opens the game directly.
-        const gameId = new URLSearchParams(window.location.search).get("game");
-        const linked = gameId ? nextGames.find((game) => game.id === gameId) : null;
-        if (linked) setActiveGame(linked);
-      }
-
-      setLoading(false);
+  const flushViews = useCallback(() => {
+    if (viewTimerRef.current !== null) {
+      window.clearTimeout(viewTimerRef.current);
+      viewTimerRef.current = null;
     }
 
-    load();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    if (!userId) return;
 
-  // Load this user's likes and saves once per sign-in. Game ids are matched
-  // locally, so optimistic count updates never re-trigger this fetch.
-  useEffect(() => {
-    if (!user) return;
+    const ids = [...pendingViewsRef.current];
+    if (ids.length === 0) return;
 
-    const userId = user.id;
-    let cancelled = false;
+    pendingViewsRef.current.clear();
+    void recordFeedViews(userId, ids).catch(() => {
+      // History is best-effort; local storage still prevents repeats.
+    });
+  }, [userId]);
 
-    async function loadReactions() {
-      const [likesResult, savesResult] = await Promise.all([
-        supabase.from("game_likes").select("game_id").eq("user_id", userId),
-        supabase.from("saved_games").select("game_id").eq("user_id", userId),
-      ]);
-
-      if (cancelled) return;
-
-      setReactions({
-        userId,
-        liked: new Set(
-          (likesResult.data ?? []).map((row) => row.game_id as string),
-        ),
-        saved: new Set(
-          (savesResult.data ?? []).map((row) => row.game_id as string),
-        ),
-      });
-    }
-
-    loadReactions();
-    return () => {
-      cancelled = true;
-    };
-  }, [user]);
-
-  // Used by the retry buttons (event handlers may set state directly).
-  async function retryFetch() {
+  // Ranking happens once per load/sign-in: likes, saves, hold time, reports and
+  // recent history are combined into the final order before cards render.
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
 
-    const { data, error: fetchError } = await queryGames();
+    try {
+      const result = await loadFeed(userId);
+      setGames(result.games);
+      setReactions(
+        userId
+          ? {
+              userId,
+              liked: new Set(result.likedIds),
+              saved: new Set(result.savedIds),
+            }
+          : null,
+      );
+      seenRef.current = new Set(result.seenIds);
 
-    if (fetchError) {
-      setError(fetchError.message);
-    } else {
-      setGames(((data ?? []) as RawGameRow[]).map(toFeedGame));
+      // feedUrl from the MCP deploy/update tools opens the game directly.
+      const gameId = new URLSearchParams(window.location.search).get("game");
+      const linked = gameId ? result.games.find((game) => game.id === gameId) : null;
+      if (linked) setActiveGame(linked);
+    } catch (loadError) {
+      setError(
+        loadError instanceof Error ? loadError.message : "Could not load the feed.",
+      );
+    } finally {
+      setLoading(false);
     }
+  }, [userId]);
 
-    setLoading(false);
+  useEffect(() => {
+    // Defer the initial fetch so the effect body never sets state synchronously.
+    queueMicrotask(() => {
+      void load();
+    });
+  }, [load]);
+
+  // Flush any impressions that were never timer-flushed (tab close/navigation).
+  useEffect(
+    () => () => {
+      if (viewTimerRef.current !== null) {
+        window.clearTimeout(viewTimerRef.current);
+      }
+      if (userId && pendingViewsRef.current.size > 0) {
+        void recordFeedViews(userId, [...pendingViewsRef.current]);
+      }
+    },
+    [userId],
+  );
+
+  const markSeen = useCallback(
+    (gameId: string) => {
+      if (seenRef.current.has(gameId)) return;
+
+      seenRef.current.add(gameId);
+      pendingViewsRef.current.add(gameId);
+      saveLocalSeen([gameId]);
+
+      if (viewTimerRef.current !== null) window.clearTimeout(viewTimerRef.current);
+      viewTimerRef.current = window.setTimeout(() => {
+        void flushViews();
+      }, 4000);
+    },
+    [flushViews],
+  );
+
+  // Used by the retry buttons (event handlers may set state directly).
+  function retryFetch() {
+    void load();
   }
 
   const activeReactions =
@@ -540,6 +521,7 @@ export default function FeedPage() {
                     onSave={() => toggleReaction("saved", game.id)}
                     onTag={toggleTag}
                     onReport={() => openReport(game)}
+                    onSeen={() => markSeen(game.id)}
                   />
 
                   {showAd && (
@@ -640,6 +622,7 @@ function ShortsCard({
   onSave,
   onTag,
   onReport,
+  onSeen,
 }: {
   game: FeedGame;
   liked: boolean;
@@ -651,9 +634,43 @@ function ShortsCard({
   onSave: () => void;
   onTag: (tag: string) => void;
   onReport: () => void;
+  onSeen: () => void;
 }) {
+  const cardRef = useRef<HTMLElement | null>(null);
+  const seenOnceRef = useRef(false);
+
+  // A card counts as seen once it is mostly visible. This feeds anti-repeat
+  // ordering on the next load without reordering cards under the user's finger.
+  useEffect(() => {
+    const node = cardRef.current;
+    if (!node || seenOnceRef.current) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (
+            entry.isIntersecting &&
+            entry.intersectionRatio >= 0.6 &&
+            !seenOnceRef.current
+          ) {
+            seenOnceRef.current = true;
+            onSeen();
+            observer.disconnect();
+          }
+        }
+      },
+      { threshold: [0.6] },
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [onSeen]);
+
   return (
-    <article className="relative mx-auto aspect-[9/16] w-full max-w-[440px] overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0b1424] shadow-2xl transition-colors hover:border-accent/30">
+    <article
+      ref={cardRef}
+      className="relative mx-auto aspect-[9/16] w-full max-w-[440px] overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0b1424] shadow-2xl transition-colors hover:border-accent/30"
+    >
       <div
         className="absolute inset-0"
         style={thumbnailStyle(game)}
@@ -717,7 +734,7 @@ function ShortsCard({
           {game.title}
         </h3>
         <p className="text-xs text-accent">
-          @{game.creator?.username ?? "unknown"}
+          @{game.creator_username ?? "unknown"}
         </p>
 
         {game.hashtags.length > 0 && (
@@ -971,7 +988,7 @@ function GamePlayer({
       >
         <div className="min-w-0">
           <h2 className="truncate text-base font-semibold text-white">{game.title}</h2>
-          <p className="text-xs text-slate-400">@{game.creator?.username ?? "unknown"}</p>
+          <p className="text-xs text-slate-400">@{game.creator_username ?? "unknown"}</p>
         </div>
 
         <div className="flex shrink-0 items-center gap-3 text-xs text-slate-300">
