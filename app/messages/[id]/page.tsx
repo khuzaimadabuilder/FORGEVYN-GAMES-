@@ -95,7 +95,7 @@ function ChatThread({
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -268,9 +268,17 @@ function ChatThread({
       )}
 
       <div className="min-h-[40dvh] flex-1 space-y-2 overflow-y-auto py-5">
-        {loading || keyLoading ? (
+        {keyLoading || loading ? (
           <div className="flex justify-center py-10">
             <Loader className="h-5 w-5 animate-spin text-accent" />
+          </div>
+        ) : !privateKey ? (
+          <div className="py-12 text-center">
+            <MessageCircle className="mx-auto h-8 w-8 text-slate-600" />
+            <p className="mt-3 text-sm text-white">Chat is unavailable right now</p>
+            <p className="mt-1 text-xs text-slate-500">
+              Reload the page to reconnect.
+            </p>
           </div>
         ) : messages.length === 0 ? (
           <div className="py-12 text-center">
