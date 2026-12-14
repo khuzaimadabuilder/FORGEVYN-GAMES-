@@ -47,7 +47,10 @@ function toCandidate(row: CandidateRow): FeedCandidate {
     template_slug:
       typeof row.template_slug === "string" ? row.template_slug : null,
     creator_id: stringValue(row.creator_id),
-    creator_username: creatorRow?.username ?? null,
+    creator_username:
+      typeof row.creator_username === "string"
+        ? row.creator_username
+        : (creatorRow?.username ?? null),
     plays: numberValue(row.plays),
     active_play_seconds: numberValue(row.active_play_seconds),
     replays: numberValue(row.replays),

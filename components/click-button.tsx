@@ -10,6 +10,8 @@ const EMPTY: SocialState = {
   clickedYou: false,
   clickCount: 0,
   clickedByCount: 0,
+  blockedByMe: false,
+  blockedMe: false,
 };
 
 export function ClickButton({
@@ -47,11 +49,14 @@ export function ClickButton({
 
   if (user?.id === targetId) return null;
 
-  const label = state.clicked
-    ? "Clicked"
-    : state.clickedYou
-      ? "Click Back"
-      : "Click";
+  const blocked = state.blockedByMe || state.blockedMe;
+  const label = blocked
+    ? "Blocked"
+    : state.clicked
+      ? "Clicked"
+      : state.clickedYou
+        ? "Click Back"
+        : "Click";
 
   async function handleClick() {
     if (!user) {
@@ -59,13 +64,13 @@ export function ClickButton({
       return;
     }
 
-    if (busy) return;
+    if (busy || blocked) return;
     setBusy(true);
     setError(null);
 
-    const clicked = await toggleClick(targetId);
-    if (clicked === null) {
-      setError("Couldn't update that click. Please try again.");
+    const result = await toggleClick(targetId);
+    if (result.clicked === null) {
+      setError(result.error ?? "Couldn't update that click. Please try again.");
     } else {
       await refresh();
     }

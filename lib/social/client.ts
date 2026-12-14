@@ -7,6 +7,7 @@ export type ProfileRow = {
   display_name: string | null;
   bio: string;
   avatar_url: string | null;
+  is_private: boolean;
   created_at: string;
 };
 
@@ -15,10 +16,12 @@ export type SocialState = {
   clickedYou: boolean;
   clickCount: number;
   clickedByCount: number;
+  blockedByMe: boolean;
+  blockedMe: boolean;
 };
 
 const PROFILE_SELECT =
-  "id, username, display_name, bio, avatar_url, created_at";
+  "id, username, display_name, bio, avatar_url, is_private, created_at";
 
 function normalizeProfile(row: Record<string, unknown>): ProfileRow {
   return {
@@ -30,6 +33,7 @@ function normalizeProfile(row: Record<string, unknown>): ProfileRow {
         : String(row.username),
     bio: typeof row.bio === "string" ? row.bio : "",
     avatar_url: typeof row.avatar_url === "string" ? row.avatar_url : null,
+    is_private: Boolean(row.is_private),
     created_at: String(row.created_at),
   };
 }
@@ -126,6 +130,8 @@ export async function getSocialState(targetId: string): Promise<SocialState> {
       clickedYou: false,
       clickCount: 0,
       clickedByCount: 0,
+      blockedByMe: false,
+      blockedMe: false,
     };
   }
 
@@ -135,14 +141,86 @@ export async function getSocialState(targetId: string): Promise<SocialState> {
     clickedYou: Boolean(row?.clicked_you),
     clickCount: Number(row?.click_count ?? 0),
     clickedByCount: Number(row?.clicked_by_count ?? 0),
+    blockedByMe: Boolean(row?.blocked_by_me),
+    blockedMe: Boolean(row?.blocked_me),
   };
 }
 
-export async function toggleClick(targetId: string): Promise<boolean | null> {
+export async function toggleClick(
+  targetId: string,
+): Promise<{ clicked: boolean | null; error: string | null }> {
   const { data, error } = await supabase.rpc("toggle_click", {
     p_target_id: targetId,
   });
 
-  if (error) return null;
-  return Boolean(data);
+  if (error) return { clicked: null, error: error.message };
+  return { clicked: Boolean(data), error: null };
+}
+
+export async function setAccountPrivacy(
+  userId: string,
+  isPrivate: boolean,
+): Promise<string | null> {
+  const { error } = await supabase
+    .from("profiles")
+    .update({ is_private: isPrivate })
+    .eq("id", userId);
+
+  return error?.message ?? null;
+}
+
+export async function blockUser(targetId: string): Promise<string | null> {
+  const { error } = await supabase.rpc("block_user", { p_target_id: targetId });
+  return error?.message ?? null;
+}
+
+export async function unblockUser(targetId: string): Promise<string | null> {
+  const { error } = await supabase.rpc("unblock_user", { p_target_id: targetId });
+  return error?.message ?? null;
+}
+
+export type BlockedProfile = {
+  id: string;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+  blocked_at: string;
+};
+
+export async function listBlockedUsers(
+  userId: string,
+): Promise<BlockedProfile[]> {
+  const { data, error } = await supabase
+    .from("user_blocks")
+    .select("blocked_id, created_at")
+    .eq("blocker_id", userId)
+    .order("created_at", { ascending: false });
+
+  if (error || !data?.length) return [];
+
+  const ids = data.map((row) => row.blocked_id as string);
+  const profiles = await supabase
+    .from("profiles")
+    .select("id, username, display_name, avatar_url")
+    .in("id", ids);
+
+  const byId = new Map(
+    (profiles.data ?? []).map((row) => [row.id as string, row]),
+  );
+
+  return data.flatMap((row) => {
+    const profile = byId.get(row.blocked_id as string);
+    if (!profile) return [];
+    return [
+      {
+        id: profile.id as string,
+        username: profile.username as string,
+        display_name:
+          typeof profile.display_name === "string" ? profile.display_name : null,
+        avatar_url:
+          typeof profile.avatar_url === "string" ? profile.avatar_url : null,
+        blocked_at: String(row.created_at),
+      },
+    ];
+  });
 }

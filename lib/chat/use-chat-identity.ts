@@ -4,6 +4,39 @@ import { useEffect, useState } from "react";
 import { getChatKey, saveChatKey } from "./client";
 import { createIdentity, importPrivateKey } from "./crypto";
 
+// Shared across mounts/tabs so two threads can't create competing identities.
+const identityCache = new Map<string, CryptoKey>();
+const inflight = new Map<string, Promise<CryptoKey>>();
+
+async function loadIdentity(userId: string): Promise<CryptoKey> {
+  const cached = identityCache.get(userId);
+  if (cached) return cached;
+
+  let request = inflight.get(userId);
+  if (!request) {
+    request = (async () => {
+      let stored = await getChatKey(userId);
+
+      if (!stored) {
+        const identity = await createIdentity();
+        const saveError = await saveChatKey(userId, identity);
+        if (saveError) throw new Error(saveError);
+        stored = { user_id: userId, ...identity };
+      }
+
+      const key = await importPrivateKey(stored.private_key_raw);
+      identityCache.set(userId, key);
+      return key;
+    })().finally(() => {
+      inflight.delete(userId);
+    });
+
+    inflight.set(userId, request);
+  }
+
+  return request;
+}
+
 /**
  * Loads or silently creates the user's ECDH identity. No passphrase, no setup
  * screen: the private key is stored owner-only in Supabase and imported on
@@ -34,16 +67,7 @@ export function useChatIdentity(userId: string | null): {
       setError(null);
 
       try {
-        let stored = await getChatKey(userId);
-
-        if (!stored) {
-          const identity = await createIdentity();
-          const saveError = await saveChatKey(userId, identity);
-          if (saveError) throw new Error(saveError);
-          stored = { user_id: userId, ...identity };
-        }
-
-        const key = await importPrivateKey(stored.private_key_raw);
+        const key = await loadIdentity(userId);
         if (!cancelled) setPrivateKey(key);
       } catch (identityError) {
         if (!cancelled) {

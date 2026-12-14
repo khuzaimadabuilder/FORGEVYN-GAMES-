@@ -16,7 +16,6 @@ import {
   Lock,
   LogOut,
   Mail,
-  Settings,
   ShieldCheck,
   Sparkles,
   X,
@@ -569,17 +568,6 @@ export function HeaderAuth() {
         >
           <ShieldCheck className="h-4 w-4" />
           <span className="hidden sm:inline">Moderation</span>
-        </Link>
-      )}
-
-      {developer && (
-        <Link
-          href="/developer/settings"
-          aria-label="Open developer settings"
-          title={`Developer settings · ${developer.team_name}`}
-          className="hidden h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-slate-300 transition-colors hover:border-white/20 hover:text-white sm:flex"
-        >
-          <Settings className="h-4 w-4" />
         </Link>
       )}
 

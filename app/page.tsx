@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Fragment,
   useCallback,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -18,12 +18,10 @@ import {
   Flag,
   Gamepad2,
   Heart,
-  Info,
   Loader,
   MessageSquare,
   Play,
   RotateCcw,
-  Search,
   X,
 } from "lucide-react";
 import type { User } from "@supabase/supabase-js";
@@ -157,13 +155,17 @@ export default function FeedPage() {
   const [games, setGames] = useState<FeedGame[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
   const [activeGame, setActiveGame] = useState<FeedGame | null>(null);
   const [reportGame, setReportGame] = useState<FeedGame | null>(null);
 
   const [reactions, setReactions] = useState<ReactionSets | null>(null);
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const [reactionError, setReactionError] = useState<string | null>(null);
+
+  const router = useRouter();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const startIdRef = useRef<string | null>(null);
+  const [cardSize, setCardSize] = useState({ width: 0, height: 0 });
 
   const seenRef = useRef<Set<string>>(new Set());
   const pendingViewsRef = useRef<Set<string>>(new Set());
@@ -206,8 +208,16 @@ export default function FeedPage() {
       );
       seenRef.current = new Set(result.seenIds);
 
+      const params = new URLSearchParams(window.location.search);
+
+      // Search results open the feed scrolled to the selected game.
+      const startId = params.get("start");
+      if (startId && result.games.some((game) => game.id === startId)) {
+        startIdRef.current = startId;
+      }
+
       // feedUrl from the MCP deploy/update tools opens the game directly.
-      const gameId = new URLSearchParams(window.location.search).get("game");
+      const gameId = params.get("game");
       const linked = gameId ? result.games.find((game) => game.id === gameId) : null;
       if (linked) setActiveGame(linked);
     } catch (loadError) {
@@ -351,55 +361,79 @@ export default function FeedPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeGame]);
 
-  // "#" tokens filter by hashtag, everything else matches the title.
-  const { filtered, hasFilters } = useMemo(() => {
-    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const hashTerms = terms
-      .filter((term) => term.startsWith("#"))
-      .map((term) => term.slice(1))
-      .filter(Boolean);
-    const textTerms = terms.filter((term) => !term.startsWith("#"));
-
-    const matches = games.filter((game) => {
-      const tags = game.hashtags.map((tag) => tag.replace(/^#/, "").toLowerCase());
-      const title = game.title.toLowerCase();
-
-      const textOk = textTerms.every(
-        (term) => title.includes(term) || tags.some((tag) => tag.includes(term)),
-      );
-      const hashOk = hashTerms.every((term) => tags.includes(term));
-
-      return textOk && hashOk;
-    });
-
-    return { filtered: matches, hasFilters: terms.length > 0 };
-  }, [games, query]);
-
-  // Most used hashtags across the feed, shown as one-click filters.
-  const suggestedTags = useMemo(() => {
-    const counts = new Map<string, number>();
-
-    for (const game of games) {
-      for (const rawTag of game.hashtags) {
-        const tag = rawTag.replace(/^#/, "").toLowerCase();
-        if (tag) counts.set(tag, (counts.get(tag) ?? 0) + 1);
-      }
-    }
-
-    return [...counts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 10)
-      .map(([tag]) => tag);
-  }, [games]);
-
-  const toggleTag = (tag: string) => {
-    const needle = `#${tag.toLowerCase()}`;
-    setQuery((current) =>
-      current.toLowerCase().includes(needle)
-        ? current
-        : `${current} ${needle}`.trim(),
-    );
+  // Card tags jump to the dedicated Search page.
+  const openTag = (tag: string) => {
+    router.push(`/search?q=${encodeURIComponent(`#${tag.replace(/^#/, "")}`)}`);
   };
+
+  // Fit exactly one 9:16 card inside the viewport area.
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+
+    const update = () => {
+      const width = element.clientWidth;
+      const height = element.clientHeight;
+      if (width <= 0 || height <= 0) return;
+
+      const cardWidth = Math.min(width - 24, ((height - 16) * 9) / 16, 440);
+      setCardSize({ width: cardWidth, height: (cardWidth * 16) / 9 });
+    };
+
+    queueMicrotask(update);
+
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [loading]);
+
+  // Keyboard ArrowUp / ArrowDown moves exactly one game.
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (activeGame || reportGame) return;
+
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        target.closest('input, textarea, select, [contenteditable="true"]')
+      ) {
+        return;
+      }
+
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+
+      event.preventDefault();
+      element.scrollBy({
+        top: (event.key === "ArrowDown" ? 1 : -1) * element.clientHeight,
+        behavior: "auto",
+      });
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeGame, reportGame, loading]);
+
+  // "?start=<id>" from Search scrolls to that game without reordering the feed.
+  useEffect(() => {
+    const startId = startIdRef.current;
+    const element = scrollRef.current;
+
+    if (!startId || !element || games.length === 0) return;
+    startIdRef.current = null;
+
+    const gameIndex = games.findIndex((game) => game.id === startId);
+    if (gameIndex < 0) return;
+
+    // An ad card is inserted after every sixth game.
+    const renderedIndex = gameIndex + Math.floor(gameIndex / 6);
+
+    requestAnimationFrame(() => {
+      element.scrollTop = renderedIndex * element.clientHeight;
+    });
+  }, [games, loading]);
 
   function openReport(game: FeedGame) {
     if (!user) {
@@ -413,107 +447,66 @@ export default function FeedPage() {
   function playNextGame() {
     if (!activeGame) return;
 
-    const index = filtered.findIndex((game) => game.id === activeGame.id);
-    const next =
-      filtered.length > 1 ? filtered[(index + 1) % filtered.length] : null;
+    const index = games.findIndex((game) => game.id === activeGame.id);
+    const next = games.length > 1 ? games[(index + 1) % games.length] : null;
 
     setActiveGame(next);
   }
 
+  const cardStyle: CSSProperties | undefined =
+    cardSize.width > 0
+      ? { width: cardSize.width, height: cardSize.height }
+      : undefined;
+
   return (
-    <div className="flex flex-1 flex-col">
-      <div className="mx-auto w-full max-w-7xl px-4 pt-8 sm:px-6 lg:px-8">
-        <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
-          Discover games
-        </h1>
-        <p className="mt-1 text-sm text-slate-400">
-          One vertical feed of community-made browser games. Scroll, play, like
-          and save your next obsession.
-        </p>
-
-        <div className="sticky top-16 z-40 -mx-4 mt-6 space-y-3 bg-background/85 px-4 py-3 backdrop-blur-xl sm:-mx-6 sm:px-6">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-            <input
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search games or filter by tag — try #arcade"
-              aria-label="Search games"
-              className="h-11 w-full rounded-xl border border-white/[0.08] bg-white/[0.04] pl-10 pr-10 text-sm text-white placeholder:text-slate-500 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                aria-label="Clear search"
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-
-          {suggestedTags.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-slate-500">
-                <Info className="mr-1 inline h-3.5 w-3.5" />
-                Trending tags:
-              </span>
-              {suggestedTags.map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() => toggleTag(tag)}
-                  className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-xs text-slate-300 transition-colors hover:border-accent/40 hover:bg-accent/10 hover:text-accent"
-                >
-                  #{tag}
-                </button>
-              ))}
-            </div>
-          )}
+    <div className="relative flex flex-1 flex-col">
+      {reactionError && (
+        <div className="absolute left-1/2 top-3 z-30 flex w-[min(92vw,440px)] -translate-x-1/2 items-start gap-2 rounded-xl border border-rose-500/30 bg-[#1a0b12]/95 p-3 text-xs text-rose-300 shadow-xl backdrop-blur">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <p className="flex-1">{reactionError}</p>
+          <button
+            type="button"
+            onClick={() => setReactionError(null)}
+            aria-label="Dismiss"
+            className="rounded p-0.5 text-rose-300/70 transition-colors hover:text-rose-200"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
-      </div>
+      )}
 
-      <section className="mx-auto w-full max-w-xl flex-1 px-4 pb-16 pt-2 sm:px-6">
-        {reactionError && (
-          <div className="mx-auto mb-4 flex max-w-[440px] items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <p className="flex-1">{reactionError}</p>
-            <button
-              type="button"
-              onClick={() => setReactionError(null)}
-              aria-label="Dismiss"
-              className="rounded p-0.5 text-rose-300/70 transition-colors hover:text-rose-200"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
-
-        {loading ? (
+      {loading ? (
+        <div className="flex flex-1 items-center justify-center px-4">
           <FeedSkeleton />
-        ) : error ? (
+        </div>
+      ) : error ? (
+        <div className="flex flex-1 items-center justify-center px-4">
           <FeedError message={error} onRetry={retryFetch} />
-        ) : filtered.length === 0 ? (
-          <EmptyState hasFilters={hasFilters} onClear={() => setQuery("")} />
-        ) : (
-          <div className="flex flex-col items-center gap-6">
-            {filtered.map((game, index) => {
-              const liked = likedIds.has(game.id);
-              const saved = savedIds.has(game.id);
-              const likePending = Boolean(pending[`liked:${game.id}`]);
-              const savePending = Boolean(pending[`saved:${game.id}`]);
-              const previousSix = filtered.slice(
-                Math.max(0, index - 5),
-                index + 1,
-              );
-              const showAd = (index + 1) % 6 === 0;
+        </div>
+      ) : games.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center px-4">
+          <EmptyState />
+        </div>
+      ) : (
+        <div
+          ref={scrollRef}
+          className="h-[calc(100dvh-8rem)] snap-y snap-mandatory overflow-y-auto overscroll-contain sm:h-[calc(100dvh-4rem)]"
+          aria-label="Game feed"
+        >
+          {games.map((game, index) => {
+            const liked = likedIds.has(game.id);
+            const saved = savedIds.has(game.id);
+            const likePending = Boolean(pending[`liked:${game.id}`]);
+            const savePending = Boolean(pending[`saved:${game.id}`]);
+            const previousSix = games.slice(Math.max(0, index - 5), index + 1);
+            const showAd = (index + 1) % 6 === 0;
 
-              return (
-                <Fragment key={game.id}>
+            return (
+              <Fragment key={game.id}>
+                <div className="flex h-full snap-start snap-always items-center justify-center px-3 py-2">
                   <ShortsCard
                     game={game}
+                    cardStyle={cardStyle}
                     liked={liked}
                     saved={saved}
                     likeDisabled={Boolean(user) && (!reactionsReady || likePending)}
@@ -521,22 +514,25 @@ export default function FeedPage() {
                     onPlay={() => setActiveGame(game)}
                     onLike={() => toggleReaction("liked", game.id)}
                     onSave={() => toggleReaction("saved", game.id)}
-                    onTag={toggleTag}
+                    onTag={openTag}
                     onReport={() => openReport(game)}
                     onSeen={() => markSeen(game.id)}
                   />
+                </div>
 
-                  {showAd && (
+                {showAd && (
+                  <div className="flex h-full snap-start snap-always items-center justify-center px-3 py-2">
                     <FeedAdCard
                       gameIds={previousSix.map((item) => item.id)}
+                      cardStyle={cardStyle}
                     />
-                  )}
-                </Fragment>
-              );
-            })}
-          </div>
-        )}
-      </section>
+                  </div>
+                )}
+              </Fragment>
+            );
+          })}
+        </div>
+      )}
 
       {activeGame && (
         <GamePlayer
@@ -572,7 +568,13 @@ function feedGroupKey(gameIds: string[]): string {
   return `feed-${gameIds.length}-${Math.abs(hash).toString(36)}`;
 }
 
-function FeedAdCard({ gameIds }: { gameIds: string[] }) {
+function FeedAdCard({
+  gameIds,
+  cardStyle,
+}: {
+  gameIds: string[];
+  cardStyle?: CSSProperties;
+}) {
   const loggedRef = useRef(false);
 
   useEffect(() => {
@@ -591,7 +593,10 @@ function FeedAdCard({ gameIds }: { gameIds: string[] }) {
   }, [gameIds]);
 
   return (
-    <div className="relative mx-auto aspect-[9/16] w-full max-w-[440px] overflow-hidden rounded-3xl border border-accent/20 bg-gradient-to-b from-[#0b1424] via-[#0c1d17] to-[#060913] p-5 shadow-2xl">
+    <div
+      style={cardStyle}
+      className="relative mx-auto aspect-[9/16] w-full max-w-[440px] overflow-hidden rounded-3xl border border-accent/20 bg-gradient-to-b from-[#0b1424] via-[#0c1d17] to-[#060913] p-5 shadow-2xl"
+    >
       <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
         <span className="rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-widest text-accent">
           Ad
@@ -615,6 +620,7 @@ function FeedAdCard({ gameIds }: { gameIds: string[] }) {
 
 function ShortsCard({
   game,
+  cardStyle,
   liked,
   saved,
   likeDisabled,
@@ -627,6 +633,7 @@ function ShortsCard({
   onSeen,
 }: {
   game: FeedGame;
+  cardStyle?: CSSProperties;
   liked: boolean;
   saved: boolean;
   likeDisabled: boolean;
@@ -671,6 +678,7 @@ function ShortsCard({
   return (
     <article
       ref={cardRef}
+      style={cardStyle}
       className="relative mx-auto aspect-[9/16] w-full max-w-[440px] overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0b1424] shadow-2xl transition-colors hover:border-accent/30"
     >
       <div
@@ -1337,14 +1345,7 @@ function ReportModal({
 
 function FeedSkeleton() {
   return (
-    <div className="flex flex-col items-center gap-6">
-      {Array.from({ length: 2 }, (_, index) => (
-        <div
-          key={index}
-          className="mx-auto aspect-[9/16] w-full max-w-[440px] animate-pulse rounded-3xl border border-white/[0.04] bg-white/[0.04]"
-        />
-      ))}
-    </div>
+    <div className="mx-auto aspect-[9/16] max-h-[70dvh] w-full max-w-[440px] animate-pulse rounded-3xl border border-white/[0.04] bg-white/[0.04]" />
   );
 }
 
@@ -1364,31 +1365,14 @@ function FeedError({ message, onRetry }: { message: string; onRetry: () => void 
   );
 }
 
-function EmptyState({
-  hasFilters,
-  onClear,
-}: {
-  hasFilters: boolean;
-  onClear: () => void;
-}) {
+function EmptyState() {
   return (
-    <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-white/10 py-20 text-center">
+    <div className="flex w-full max-w-md flex-col items-center gap-3 rounded-2xl border border-dashed border-white/10 px-6 py-20 text-center">
       <Gamepad2 className="h-10 w-10 text-slate-500" />
-      <h3 className="font-semibold text-white">No games found</h3>
+      <h3 className="font-semibold text-white">No games yet</h3>
       <p className="max-w-sm text-sm text-slate-400">
-        {hasFilters
-          ? "Nothing matches that search. Try a different title or hashtag."
-          : "No published games yet — be the first to build one in Studio."}
+        No published games yet — be the first to build one in Studio.
       </p>
-      {hasFilters && (
-        <button
-          type="button"
-          onClick={onClear}
-          className="mt-1 rounded-lg border border-white/10 bg-white/5 px-4 py-2 text-sm text-white transition-colors hover:bg-white/10"
-        >
-          Clear filters
-        </button>
-      )}
     </div>
   );
 }

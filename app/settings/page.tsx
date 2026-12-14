@@ -1,0 +1,282 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Loader,
+  LogOut,
+  Lock,
+  MessageCircle,
+  ShieldBan,
+  Unlock,
+  UserRound,
+} from "lucide-react";
+import { useAuth } from "@/components/auth-modal";
+import {
+  getProfileById,
+  listBlockedUsers,
+  setAccountPrivacy,
+  unblockUser,
+  type BlockedProfile,
+  type ProfileRow,
+} from "@/lib/social/client";
+
+export default function SettingsPage() {
+  const { user, loading, openAuthModal, signOut } = useAuth();
+  const router = useRouter();
+
+  const [profile, setProfile] = useState<ProfileRow | null>(null);
+  const [blocked, setBlocked] = useState<BlockedProfile[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [unblocking, setUnblocking] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    if (!user) return;
+
+    const [profileRow, blockedRows] = await Promise.all([
+      getProfileById(user.id),
+      listBlockedUsers(user.id),
+    ]);
+
+    setProfile(profileRow);
+    setBlocked(blockedRows);
+  }, [user]);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      void load();
+    });
+  }, [load]);
+
+  if (loading) {
+    return (
+      <div className="flex flex-1 items-center justify-center py-24">
+        <Loader className="h-6 w-6 animate-spin text-accent" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="flex flex-1 items-center justify-center px-4 pb-16">
+        <div className="w-full max-w-md rounded-2xl border border-white/[0.06] bg-white/[0.03] p-8 text-center">
+          <span className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-accent/30 bg-accent/10 text-accent">
+            <UserRound className="h-6 w-6" />
+          </span>
+          <h1 className="text-xl font-semibold text-white">Sign in for settings</h1>
+          <p className="mt-2 text-sm text-slate-400">
+            Manage your account privacy, blocked users and profile.
+          </p>
+          <button
+            type="button"
+            onClick={() => openAuthModal("Sign in to open your settings.")}
+            className="mt-6 flex h-11 w-full items-center justify-center rounded-xl bg-accent text-sm font-semibold text-[#04120a] transition hover:brightness-110"
+          >
+            Sign in
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const isPrivate = profile?.is_private ?? false;
+
+  async function togglePrivacy() {
+    if (!profile || busy) return;
+
+    const next = !isPrivate;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    setProfile({ ...profile, is_private: next });
+
+    const updateError = await setAccountPrivacy(user!.id, next);
+    setBusy(false);
+
+    if (updateError) {
+      setProfile({ ...profile, is_private: !next });
+      setError(updateError);
+      return;
+    }
+
+    setNotice(
+      next
+        ? "Your account is private. Only people you clicked can click you."
+        : "Your account is public.",
+    );
+  }
+
+  async function handleUnblock(id: string) {
+    if (unblocking) return;
+
+    setUnblocking(id);
+    setError(null);
+
+    const result = await unblockUser(id);
+    if (result) {
+      setError(result);
+    } else {
+      setBlocked((current) => current.filter((item) => item.id !== id));
+    }
+
+    setUnblocking(null);
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-2xl px-4 pb-10 pt-6 sm:px-6">
+      <Link
+        href="/"
+        className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 transition-colors hover:text-accent"
+      >
+        <ArrowLeft className="h-4 w-4" />
+        Back to feed
+      </Link>
+
+      <h1 className="mt-4 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+        Settings
+      </h1>
+      <p className="mt-1 text-sm text-slate-400">
+        Your account, privacy and blocked users.
+      </p>
+
+      {error && (
+        <p className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p className="mt-4 flex items-center gap-2 rounded-xl border border-accent/30 bg-accent/10 p-3 text-xs text-accent">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          {notice}
+        </p>
+      )}
+
+      <section className="mt-5 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+        <h2 className="text-sm font-semibold text-white">Account</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Signed in as {user.email ?? "your ForgeVyn account"}.
+        </p>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Link
+            href="/profile"
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3.5 text-sm font-medium text-slate-200 transition-colors hover:text-accent"
+          >
+            <UserRound className="h-4 w-4" />
+            Edit profile
+          </Link>
+          <Link
+            href="/messages"
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3.5 text-sm font-medium text-slate-200 transition-colors hover:text-accent"
+          >
+            <MessageCircle className="h-4 w-4" />
+            Messages
+          </Link>
+          <button
+            type="button"
+            onClick={async () => {
+              await signOut();
+              router.push("/");
+            }}
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3.5 text-sm font-medium text-slate-200 transition-colors hover:text-rose-300"
+          >
+            <LogOut className="h-4 w-4" />
+            Sign out
+          </button>
+        </div>
+      </section>
+
+      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+              {isPrivate ? (
+                <Lock className="h-4 w-4 text-accent" />
+              ) : (
+                <Unlock className="h-4 w-4 text-slate-400" />
+              )}
+              {isPrivate ? "Private account" : "Public account"}
+            </h2>
+            <p className="mt-1 max-w-md text-xs leading-5 text-slate-500">
+              {isPrivate
+                ? "Only people you clicked can click you back. Your profile stays visible."
+                : "Anyone can click you and see your profile."}
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isPrivate}
+            aria-label="Private account"
+            onClick={() => void togglePrivacy()}
+            disabled={!profile || busy}
+            className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+              isPrivate ? "bg-accent" : "bg-white/15"
+            }`}
+          >
+            <span
+              className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${
+                isPrivate ? "left-6" : "left-1"
+              }`}
+            />
+          </button>
+        </div>
+      </section>
+
+      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+        <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+          <ShieldBan className="h-4 w-4 text-rose-300" />
+          Blocked users
+        </h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Blocked users cannot click, message or interact with you.
+        </p>
+
+        {blocked.length === 0 ? (
+          <p className="mt-4 text-sm text-slate-500">You haven&apos;t blocked anyone.</p>
+        ) : (
+          <ul className="mt-4 divide-y divide-white/[0.06]">
+            {blocked.map((item) => (
+              <li key={item.id} className="flex items-center gap-3 py-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/10 bg-black/30 text-slate-500">
+                  {item.avatar_url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={item.avatar_url} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <UserRound className="h-4 w-4" />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm text-white">
+                    {item.display_name ?? item.username}
+                  </span>
+                  <span className="block truncate text-xs text-slate-500">
+                    @{item.username}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleUnblock(item.id)}
+                  disabled={unblocking === item.id}
+                  className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:text-accent disabled:opacity-50"
+                >
+                  {unblocking === item.id ? "Unblocking…" : "Unblock"}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <p className="mt-4 text-xs text-slate-600">
+        To block someone, open their profile and use the Block button.
+      </p>
+    </div>
+  );
+}

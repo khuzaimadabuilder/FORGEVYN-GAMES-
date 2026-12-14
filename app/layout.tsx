@@ -3,7 +3,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import { AuthProvider, HeaderAuth } from "@/components/auth-modal";
-import { SiteNav } from "@/components/site-nav";
+import { AppSidebar } from "@/components/app-sidebar";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -122,7 +122,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           color="#22c55e"
         />
       </head>
-      <body className="flex min-h-full flex-col bg-background text-slate-100 selection:bg-accent/30 selection:text-white">
+      <body className="bg-background text-slate-100 selection:bg-accent/30 selection:text-white">
         <AuthProvider>
           <a
             href="#main-content"
@@ -131,40 +131,47 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             Skip to content
           </a>
 
-          <header className="sticky top-0 z-50 border-b border-white/[0.06] bg-background/80 backdrop-blur-xl">
-            <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
-              <Link
-                href="/"
-                aria-label="ForgeVyn home"
-                className="group flex items-center gap-2.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          <div className="flex min-h-dvh">
+            <Suspense fallback={<div className="w-16 shrink-0" aria-hidden="true" />}>
+              <AppSidebar />
+            </Suspense>
+
+            <div className="flex min-w-0 flex-1 flex-col">
+              <header className="sticky top-0 z-50 border-b border-white/[0.06] bg-background/80 backdrop-blur-xl">
+                <div className="flex h-16 w-full items-center justify-between gap-3 px-4 sm:px-6">
+                  <Link
+                    href="/"
+                    aria-label="ForgeVyn home"
+                    className="group flex items-center gap-2.5 rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                  >
+                    <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-accent/30 bg-accent/10 shadow-[0_0_24px_-6px_rgba(34,197,94,0.7)] transition-colors group-hover:border-accent/60 group-hover:bg-accent/15">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src="/brand/forgevyn-mark.svg"
+                        alt=""
+                        className="h-6 w-6"
+                        aria-hidden="true"
+                      />
+                    </span>
+                    <span className="text-lg font-semibold tracking-tight text-white">
+                      Forge<span className="text-accent">Vyn</span>
+                    </span>
+                  </Link>
+
+                  <div className="flex items-center gap-1 sm:gap-3">
+                    <HeaderAuth />
+                  </div>
+                </div>
+              </header>
+
+              <main
+                id="main-content"
+                className="flex flex-1 flex-col pb-16 sm:pb-0"
               >
-                <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-accent/30 bg-accent/10 shadow-[0_0_24px_-6px_rgba(34,197,94,0.7)] transition-colors group-hover:border-accent/60 group-hover:bg-accent/15">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src="/brand/forgevyn-mark.svg"
-                    alt=""
-                    className="h-6 w-6"
-                    aria-hidden="true"
-                  />
-                </span>
-                <span className="hidden text-lg font-semibold tracking-tight text-white sm:inline">
-                  Forge<span className="text-accent">Vyn</span>
-                </span>
-              </Link>
-
-              <div className="flex items-center gap-1 sm:gap-3">
-                <Suspense fallback={<div className="h-9 w-24" aria-hidden="true" />}>
-                  <SiteNav />
-                </Suspense>
-
-                <HeaderAuth />
-              </div>
+                {children}
+              </main>
             </div>
-          </header>
-
-          <main id="main-content" className="flex flex-1 flex-col">
-            {children}
-          </main>
+          </div>
         </AuthProvider>
       </body>
     </html>

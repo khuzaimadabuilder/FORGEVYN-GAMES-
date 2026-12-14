@@ -3,13 +3,22 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Loader, MessageCircle, UserRound } from "lucide-react";
+import {
+  ArrowLeft,
+  Loader,
+  Lock,
+  MessageCircle,
+  ShieldBan,
+  UserRound,
+} from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
 import { ClickButton } from "@/components/click-button";
 import { getPublicKey, createConversation } from "@/lib/chat/client";
 import {
+  blockUser,
   getProfileByUsername,
   getSocialState,
+  unblockUser,
   type ProfileRow,
   type SocialState,
 } from "@/lib/social/client";
@@ -93,6 +102,30 @@ function PublicProfileContent() {
     router.push(`/messages/${result.id}`);
   }
 
+  async function toggleBlock() {
+    if (!user) {
+      openAuthModal("Sign in to block a player.");
+      return;
+    }
+
+    if (!profile || busy) return;
+
+    setBusy(true);
+    setError(null);
+
+    const result = social?.blockedByMe
+      ? await unblockUser(profile.id)
+      : await blockUser(profile.id);
+
+    if (result) {
+      setError(result);
+    } else {
+      await load();
+    }
+
+    setBusy(false);
+  }
+
   if (loading) {
     return (
       <div className="flex flex-1 items-center justify-center py-24">
@@ -158,26 +191,61 @@ function PublicProfileContent() {
 
             {!isSelf && (
               <div className="flex flex-wrap items-center gap-2">
-                <ClickButton targetId={profile.id} showCounts={false} />
-                {social?.clicked && social.clickedYou && (
-                  <button
-                    type="button"
-                    onClick={() => void startChat()}
-                    disabled={busy}
-                    className="inline-flex h-10 items-center gap-2 rounded-xl border border-accent/40 bg-accent/10 px-4 text-sm font-medium text-accent transition-colors hover:bg-accent/15 disabled:opacity-50"
-                  >
-                    <MessageCircle className="h-4 w-4" />
-                    {busy ? "Opening…" : "Message"}
-                  </button>
-                )}
+                <ClickButton
+                  key={`${profile.id}-${social?.blockedByMe ?? false}`}
+                  targetId={profile.id}
+                  showCounts={false}
+                />
+                {social?.clicked &&
+                  social.clickedYou &&
+                  !social.blockedByMe &&
+                  !social.blockedMe && (
+                    <button
+                      type="button"
+                      onClick={() => void startChat()}
+                      disabled={busy}
+                      className="inline-flex h-10 items-center gap-2 rounded-xl border border-accent/40 bg-accent/10 px-4 text-sm font-medium text-accent transition-colors hover:bg-accent/15 disabled:opacity-50"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      {busy ? "Opening…" : "Message"}
+                    </button>
+                  )}
+                <button
+                  type="button"
+                  onClick={() => void toggleBlock()}
+                  disabled={busy}
+                  className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-4 text-sm font-medium text-slate-300 transition-colors hover:border-rose-400/40 hover:text-rose-300 disabled:opacity-50"
+                >
+                  <ShieldBan className="h-4 w-4" />
+                  {social?.blockedByMe ? "Unblock" : "Block"}
+                </button>
               </div>
             )}
           </div>
 
-          <h1 className="mt-4 text-2xl font-semibold text-white">
+          <h1 className="mt-4 flex flex-wrap items-center gap-2 text-2xl font-semibold text-white">
             {profile.display_name ?? profile.username}
+            {profile.is_private && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-slate-300">
+                <Lock className="h-3 w-3" />
+                Private
+              </span>
+            )}
           </h1>
           <p className="text-sm text-slate-400">@{profile.username}</p>
+
+          {profile.is_private && !isSelf && !social?.clickedYou && (
+            <p className="mt-3 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs text-slate-400">
+              This account is private. You can click back only after they click
+              you.
+            </p>
+          )}
+
+          {social?.blockedByMe && (
+            <p className="mt-3 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+              You blocked this player. Unblock to interact again.
+            </p>
+          )}
 
           {profile.bio ? (
             <p className="mt-4 whitespace-pre-wrap text-sm leading-6 text-slate-300">
