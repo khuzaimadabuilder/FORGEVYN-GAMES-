@@ -43,6 +43,7 @@ import { injectCrashBridge, logGameCrash } from "@/lib/game-crash";
 import { injectHostBridge } from "@/lib/game-host-bridge";
 import { GameComments } from "@/components/game-comments";
 import { ClickButton } from "@/components/click-button";
+import { ShareGameSheet } from "@/components/share-game-sheet";
 import {
   FORGEVYN_REPORT_REASONS,
   type ForgeVynReportReason,
@@ -590,6 +591,7 @@ function ShortsCard({
   const seenOnceRef = useRef(false);
   const lastTapRef = useRef(0);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [burstKey, setBurstKey] = useState(0);
 
@@ -609,27 +611,6 @@ function ShortsCard({
     const now = Date.now();
     if (now - lastTapRef.current < 300) burstLike();
     lastTapRef.current = now;
-  }
-
-  async function shareGame() {
-    const url = `${window.location.origin}/?start=${game.id}`;
-
-    try {
-      if (navigator.share) {
-        await navigator.share({
-          title: game.title,
-          text: `Play ${game.title} on ForgeVyn`,
-          url,
-        });
-        return;
-      }
-
-      await navigator.clipboard.writeText(url);
-      setShareNotice("Link copied");
-      window.setTimeout(() => setShareNotice(null), 1800);
-    } catch {
-      // The user cancelled the share sheet; nothing to do.
-    }
   }
 
   // A card counts as seen once it is mostly visible. This feeds anti-repeat
@@ -770,10 +751,10 @@ function ShortsCard({
         />
         <button
           type="button"
-          onClick={() => void shareGame()}
+          onClick={() => setShareOpen(true)}
           aria-label={`Share ${game.title}`}
           title="Share"
-          className="flex flex-col items-center gap-1.5 transition-transform hover:scale-105"
+          className="flex flex-col items-center gap-1.5 transition-transform hover:scale-105 active:scale-90"
         >
           <span className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-black/45 text-white backdrop-blur-md transition-colors hover:border-accent/40 hover:text-accent">
             <Share2 className="h-5 w-5" />
@@ -827,6 +808,13 @@ function ShortsCard({
           </div>
         )}
       </div>
+
+      {shareOpen && (
+        <ShareGameSheet
+          game={{ id: game.id, title: game.title }}
+          onClose={() => setShareOpen(false)}
+        />
+      )}
     </article>
   );
 }
