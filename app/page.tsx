@@ -397,23 +397,16 @@ export default function FeedPage() {
     const element = scrollRef.current;
     if (!element) return;
 
-    let frame = 0;
-
     const onScroll = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        const index = Math.round(
-          element.scrollTop / Math.max(1, element.clientHeight),
-        );
-        setActiveIndex(Math.max(0, index));
-      });
+      const index = Math.max(
+        0,
+        Math.round(element.scrollTop / Math.max(1, element.clientHeight)),
+      );
+      setActiveIndex((current) => (current === index ? current : index));
     };
 
     element.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      element.removeEventListener("scroll", onScroll);
-      cancelAnimationFrame(frame);
-    };
+    return () => element.removeEventListener("scroll", onScroll);
   }, [loading]);
 
   // Keyboard ArrowUp / ArrowDown moves exactly one game.

@@ -381,7 +381,10 @@ function ProfileGames({ creatorId }: { creatorId: string }) {
                     <UserRound className="h-8 w-8" />
                   </span>
                 )}
-                <span className="absolute inset-0 flex items-center justify-center gap-1 bg-black/55 text-xs font-semibold text-white opacity-0 transition-opacity group-hover:opacity-100">
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-0 flex items-center justify-center gap-1 bg-black/55 text-xs font-semibold text-white opacity-0 transition-opacity group-hover:opacity-100"
+                >
                   ♥ {game.likes_count}
                 </span>
               </span>
