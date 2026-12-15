@@ -208,8 +208,20 @@ export function StudioLibrary() {
       )}
 
       {loading ? (
-        <div className="mt-8 flex justify-center py-16">
-          <Loader className="h-6 w-6 animate-spin text-accent" />
+        <div className="mt-6 grid gap-4 lg:grid-cols-2">
+          {Array.from({ length: 2 }, (_, index) => (
+            <div
+              key={index}
+              className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5"
+            >
+              <div className="skeleton-shimmer h-4 w-40 rounded" />
+              <div className="skeleton-shimmer mt-2 h-3 w-56 rounded" />
+              <div className="skeleton-shimmer mt-4 h-10 w-full rounded-xl" />
+              <div className="skeleton-shimmer mt-2 h-10 w-full rounded-xl" />
+              <div className="skeleton-shimmer mt-4 aspect-video w-full rounded-xl" />
+              <div className="skeleton-shimmer mt-4 h-10 w-36 rounded-xl" />
+            </div>
+          ))}
         </div>
       ) : games.length === 0 ? (
         <div className="mt-8 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-10 text-center">

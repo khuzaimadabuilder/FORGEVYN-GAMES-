@@ -271,8 +271,13 @@ export function StudioEarnings() {
         <section className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
           <h3 className="text-sm font-medium text-white">Per-game play time</h3>
           {loading ? (
-            <div className="mt-6 flex justify-center py-8">
-              <Loader className="h-5 w-5 animate-spin text-accent" />
+            <div className="mt-4 space-y-2">
+              {Array.from({ length: 3 }, (_, index) => (
+                <div
+                  key={index}
+                  className="skeleton-shimmer h-11 rounded-xl"
+                />
+              ))}
             </div>
           ) : stats.length === 0 ? (
             <p className="mt-3 text-xs text-slate-500">No plays recorded yet.</p>
@@ -312,8 +317,13 @@ export function StudioEarnings() {
             revive/reward hooks pay 100% of the 65% creator share to that game.
           </p>
           {loading ? (
-            <div className="mt-6 flex justify-center py-8">
-              <Loader className="h-5 w-5 animate-spin text-accent" />
+            <div className="mt-4 space-y-2">
+              {Array.from({ length: 3 }, (_, index) => (
+                <div
+                  key={index}
+                  className="skeleton-shimmer h-14 rounded-xl"
+                />
+              ))}
             </div>
           ) : ledger.length === 0 ? (
             <p className="mt-3 text-xs text-slate-500">No ledger entries yet.</p>

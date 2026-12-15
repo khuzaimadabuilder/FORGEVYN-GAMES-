@@ -53,6 +53,49 @@ const HOST_BRIDGE = `<script>
     });
   });
 
+  // Host mute button: silence Web Audio and media without touching game logic.
+  var muted = false;
+  var masterGains = [];
+
+  try {
+    var audioNodeProto = window.AudioNode && window.AudioNode.prototype;
+    if (audioNodeProto && typeof audioNodeProto.connect === "function") {
+      var originalConnect = audioNodeProto.connect;
+      audioNodeProto.connect = function (destination) {
+        var args = [].slice.call(arguments);
+        try {
+          if (destination && this.context && destination === this.context.destination) {
+            var gain = this.context.createGain();
+            gain.gain.value = muted ? 0 : 1;
+            gain.connect(destination);
+            masterGains.push(gain);
+            args[0] = gain;
+          }
+        } catch (error) {}
+        return originalConnect.apply(this, args);
+      };
+    }
+  } catch (error) {}
+
+  function applyMute() {
+    masterGains.forEach(function (gain) {
+      try { gain.gain.value = muted ? 0 : 1; } catch (error) {}
+    });
+
+    var media = document.querySelectorAll("audio, video");
+    for (var i = 0; i < media.length; i += 1) {
+      try { media[i].muted = muted; } catch (error) {}
+    }
+  }
+
+  window.addEventListener("message", function (event) {
+    if (event.source !== window.parent) return;
+    var data = event.data;
+    if (!data || data.source !== "forgevyn-host" || data.type !== "SET_MUTED") return;
+    muted = Boolean(data.detail && data.detail.muted);
+    applyMute();
+  });
+
   // Active-time heartbeat: only counts seconds while the game tab is visible.
   var activeSeconds = 0;
   var lastTick = Date.now();

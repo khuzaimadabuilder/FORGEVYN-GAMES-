@@ -26,6 +26,8 @@ import {
   RotateCcw,
   Share2,
   UserRound,
+  Volume2,
+  VolumeX,
   X,
 } from "lucide-react";
 import type { User } from "@supabase/supabase-js";
@@ -904,6 +906,7 @@ function GamePlayer({
   const [adRequest, setAdRequest] = useState<AdRequest | null>(null);
   const [signal, setSignal] = useState<GameSignal | null>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [muted, setMuted] = useState(false);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const loadedRef = useRef(false);
   const loggedRef = useRef<Set<string>>(new Set());
@@ -1013,6 +1016,19 @@ function GamePlayer({
     return () => window.removeEventListener("message", onMessage);
   }, [game.id, frameKey, userId]);
 
+  function toggleMute() {
+    const next = !muted;
+    setMuted(next);
+    iframeRef.current?.contentWindow?.postMessage(
+      {
+        source: "forgevyn-host",
+        type: "SET_MUTED",
+        detail: { muted: next },
+      },
+      "*",
+    );
+  }
+
   function grantAdReward() {
     if (!adRequest) return;
 
@@ -1061,6 +1077,21 @@ function GamePlayer({
         </div>
 
         <div className="flex shrink-0 items-center gap-3 text-xs text-slate-300">
+          <button
+            type="button"
+            onClick={toggleMute}
+            aria-pressed={muted}
+            aria-label={muted ? "Unmute game" : "Mute game"}
+            title={muted ? "Unmute game" : "Mute game"}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 text-slate-200 transition-colors hover:border-white/20 hover:text-white"
+          >
+            {muted ? (
+              <VolumeX className="h-3.5 w-3.5" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5" />
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => setCommentsOpen((value) => !value)}
@@ -1131,6 +1162,16 @@ function GamePlayer({
                   sandbox="allow-scripts"
                   onLoad={() => {
                     loadedRef.current = true;
+                    if (muted) {
+                      iframeRef.current?.contentWindow?.postMessage(
+                        {
+                          source: "forgevyn-host",
+                          type: "SET_MUTED",
+                          detail: { muted: true },
+                        },
+                        "*",
+                      );
+                    }
                     void supabase.rpc("record_game_play", {
                       p_game_id: game.id,
                       p_session_id: playSessionRef.current,
