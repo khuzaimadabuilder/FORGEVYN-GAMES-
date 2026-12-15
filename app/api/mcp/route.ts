@@ -117,9 +117,20 @@ function hasScope(auth: McpAuth, scope: string): boolean {
 
 function toolResult(payload: unknown) {
   const text = JSON.stringify(payload, null, 2);
+
+  // MCP requires structuredContent to be a JSON object. Some tools (list_games)
+  // return arrays, so wrap those instead of sending an invalid schema that
+  // strict clients like ChatGPT reject as an UNKNOWN error.
+  const structuredContent =
+    payload !== null &&
+    typeof payload === "object" &&
+    !Array.isArray(payload)
+      ? payload
+      : { result: payload };
+
   return {
     content: [{ type: "text" as const, text }],
-    structuredContent: payload,
+    structuredContent,
   };
 }
 
