@@ -4,10 +4,13 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Bell,
   Gamepad2,
+  LogIn,
   MessageCircle,
   Search,
   Settings,
+  ShieldCheck,
   UserRound,
   Wrench,
 } from "lucide-react";
@@ -18,39 +21,59 @@ type NavItem = {
   href: string;
   label: string;
   icon: React.ReactNode;
-  avatar?: boolean;
+  badge?: number;
   match: (pathname: string) => boolean;
 };
 
 export function AppSidebar() {
   const pathname = usePathname();
-  const { user, developer } = useAuth();
+  const { user, developer, openAuthModal } = useAuth();
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [isModerator, setIsModerator] = useState(false);
+  const [unread, setUnread] = useState(0);
 
   useEffect(() => {
     if (!user) {
-      queueMicrotask(() => setAvatarUrl(null));
+      queueMicrotask(() => {
+        setAvatarUrl(null);
+        setIsModerator(false);
+        setUnread(0);
+      });
       return;
     }
 
     let cancelled = false;
 
     queueMicrotask(async () => {
-      const { data } = await supabase
-        .from("profiles")
-        .select("avatar_url")
-        .eq("id", user.id)
-        .maybeSingle();
+      const [profileResult, moderatorResult, unreadResult] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("avatar_url")
+          .eq("id", user.id)
+          .maybeSingle(),
+        supabase.rpc("is_moderator"),
+        supabase
+          .from("notifications")
+          .select("id", { count: "exact", head: true })
+          .eq("user_id", user.id)
+          .is("read_at", null),
+      ]);
 
-      if (!cancelled && typeof data?.avatar_url === "string") {
-        setAvatarUrl(data.avatar_url);
-      }
+      if (cancelled) return;
+
+      setAvatarUrl(
+        typeof profileResult.data?.avatar_url === "string"
+          ? profileResult.data.avatar_url
+          : null,
+      );
+      setIsModerator(!moderatorResult.error && Boolean(moderatorResult.data));
+      setUnread(unreadResult.count ?? 0);
     });
 
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [user, pathname]);
 
   const items: NavItem[] = [
     {
@@ -71,6 +94,13 @@ export function AppSidebar() {
       icon: <MessageCircle className="h-5 w-5" />,
       match: (path) => path.startsWith("/messages"),
     },
+    {
+      href: "/notifications",
+      label: "Notifications",
+      icon: <Bell className="h-5 w-5" />,
+      badge: unread,
+      match: (path) => path.startsWith("/notifications"),
+    },
     ...(developer
       ? [
           {
@@ -79,6 +109,16 @@ export function AppSidebar() {
             icon: <Wrench className="h-5 w-5" />,
             match: (path: string) =>
               path.startsWith("/studio") || path.startsWith("/developer"),
+          },
+        ]
+      : []),
+    ...(isModerator
+      ? [
+          {
+            href: "/moderation",
+            label: "Moderation",
+            icon: <ShieldCheck className="h-5 w-5" />,
+            match: (path: string) => path.startsWith("/moderation"),
           },
         ]
       : []),
@@ -95,7 +135,6 @@ export function AppSidebar() {
       ) : (
         <UserRound className="h-5 w-5" />
       ),
-      avatar: true,
       match: (path) => path.startsWith("/profile"),
     },
     {
@@ -112,6 +151,19 @@ export function AppSidebar() {
         ? "bg-accent/15 text-accent"
         : "text-slate-400 hover:bg-white/[0.06] hover:text-white"
     }`;
+  }
+
+  function renderIcon(item: NavItem) {
+    return (
+      <>
+        {item.icon}
+        {item.badge ? (
+          <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-bold text-[#04120a]">
+            {item.badge > 9 ? "9+" : item.badge}
+          </span>
+        ) : null}
+      </>
+    );
   }
 
   return (
@@ -147,7 +199,7 @@ export function AppSidebar() {
                 aria-current={active ? "page" : undefined}
                 className={itemClass(active)}
               >
-                {item.icon}
+                {renderIcon(item)}
                 <span className="pointer-events-none absolute left-full z-50 ml-2 whitespace-nowrap rounded-lg border border-white/10 bg-[#0b1220] px-2.5 py-1 text-xs font-medium text-white opacity-0 shadow-xl transition-opacity group-hover:opacity-100">
                   {item.label}
                 </span>
@@ -155,6 +207,18 @@ export function AppSidebar() {
             );
           })}
         </nav>
+
+        {!user && (
+          <button
+            type="button"
+            onClick={() => openAuthModal("Sign in to ForgeVyn.")}
+            aria-label="Sign in"
+            title="Sign in"
+            className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+          >
+            <LogIn className="h-5 w-5" />
+          </button>
+        )}
       </aside>
 
       {/* Mobile bottom icon bar */}
@@ -171,16 +235,27 @@ export function AppSidebar() {
               aria-label={item.label}
               title={item.label}
               aria-current={active ? "page" : undefined}
-              className={`flex h-11 w-11 items-center justify-center rounded-xl transition-colors ${
+              className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
                 active
                   ? "bg-accent/15 text-accent"
                   : "text-slate-400 hover:bg-white/[0.06] hover:text-white"
               }`}
             >
-              {item.icon}
+              {renderIcon(item)}
             </Link>
           );
         })}
+
+        {!user && (
+          <button
+            type="button"
+            onClick={() => openAuthModal("Sign in to ForgeVyn.")}
+            aria-label="Sign in"
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+          >
+            <LogIn className="h-5 w-5" />
+          </button>
+        )}
       </nav>
     </>
   );

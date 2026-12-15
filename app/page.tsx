@@ -490,7 +490,7 @@ export default function FeedPage() {
       ) : (
         <div
           ref={scrollRef}
-          className="h-[calc(100dvh-8rem)] snap-y snap-mandatory overflow-y-auto overscroll-contain sm:h-[calc(100dvh-4rem)]"
+          className="h-[calc(100dvh-4rem)] snap-y snap-mandatory overflow-y-auto overscroll-contain sm:h-dvh"
           aria-label="Game feed"
         >
           {games.map((game, index) => {

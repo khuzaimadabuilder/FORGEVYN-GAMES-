@@ -27,7 +27,7 @@ const INPUT_CLASS =
   "mt-1.5 w-full rounded-xl border border-white/[0.08] bg-black/30 px-4 py-3 text-sm text-white placeholder:text-slate-600 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30";
 
 export default function ProfileSettingsPage() {
-  const { user, loading, openAuthModal } = useAuth();
+  const { user, loading, developer, openAuthModal } = useAuth();
 
   const [profile, setProfile] = useState<ProfileRow | null>(null);
   const [displayName, setDisplayName] = useState("");
@@ -216,8 +216,16 @@ export default function ProfileSettingsPage() {
           </div>
 
           <div className="min-w-0 flex-1">
-            <p className="text-lg font-semibold text-white">
+            <p className="flex flex-wrap items-center gap-2 text-lg font-semibold text-white">
               {profile?.display_name ?? "Your name"}
+              {developer && (
+                <span
+                  title={`Developer account · ${developer.team_name}`}
+                  className="rounded-md border border-accent/30 bg-accent/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent"
+                >
+                  Dev
+                </span>
+              )}
             </p>
             <p className="truncate text-sm text-slate-400">
               @{profile?.username ?? "username"}

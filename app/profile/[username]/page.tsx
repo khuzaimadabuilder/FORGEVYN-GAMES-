@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
 import { ClickButton } from "@/components/click-button";
+import { supabase } from "@/lib/supabase/client";
 import { getPublicKey, createConversation } from "@/lib/chat/client";
 import {
   blockUser,
@@ -44,6 +45,7 @@ function PublicProfileContent() {
 
   const [profile, setProfile] = useState<ProfileRow | null>(null);
   const [social, setSocial] = useState<SocialState | null>(null);
+  const [isDeveloper, setIsDeveloper] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +62,18 @@ function PublicProfileContent() {
     }
 
     setProfile(row);
-    setSocial(await getSocialState(row.id));
+
+    const [socialState, developerResult] = await Promise.all([
+      getSocialState(row.id),
+      supabase
+        .from("developer_profiles")
+        .select("id")
+        .eq("id", row.id)
+        .maybeSingle(),
+    ]);
+
+    setSocial(socialState);
+    setIsDeveloper(Boolean(developerResult.data));
   }, [username]);
 
   useEffect(() => {
@@ -225,6 +238,11 @@ function PublicProfileContent() {
 
           <h1 className="mt-4 flex flex-wrap items-center gap-2 text-2xl font-semibold text-white">
             {profile.display_name ?? profile.username}
+            {isDeveloper && (
+              <span className="rounded-md border border-accent/30 bg-accent/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent">
+                Dev
+              </span>
+            )}
             {profile.is_private && (
               <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-slate-300">
                 <Lock className="h-3 w-3" />

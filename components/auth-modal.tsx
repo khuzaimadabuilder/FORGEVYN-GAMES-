@@ -8,21 +8,16 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Gamepad2,
   Loader,
   Lock,
-  LogOut,
   Mail,
-  ShieldCheck,
-  Sparkles,
   X,
 } from "lucide-react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase/client";
-import { NotificationCenter } from "@/components/notification-center";
 
 /**
  * Authentication toolkit:
@@ -30,7 +25,6 @@ import { NotificationCenter } from "@/components/notification-center";
  *                     user (via Supabase auth cookies) and renders the modal.
  * - useAuth()       — { user, loading, openAuthModal, signOut } from anywhere.
  * - <AuthForm>      — the shared sign-in / sign-up form (login page + modal).
- * - <HeaderAuth>    — the small header widget (sign-in button / @username).
  *
  * Opening the modal: `const { openAuthModal } = useAuth();` then
  * `openAuthModal("Sign in to like games")` — e.g. from a like/save button.
@@ -496,108 +490,4 @@ export function AuthForm({
   );
 }
 
-/** Small header widget: sign-in button or the signed-in identity + sign-out. */
-export function HeaderAuth() {
-  const { user, loading, developer, openAuthModal, signOut } = useAuth();
-  const router = useRouter();
-  const userId = user?.id;
-  const [isModerator, setIsModerator] = useState(false);
 
-  useEffect(() => {
-    if (!userId) {
-      return;
-    }
-
-    let cancelled = false;
-
-    async function checkModerator() {
-      try {
-        const { data, error } = await supabase.rpc("is_moderator");
-        if (!cancelled) setIsModerator(!error && Boolean(data));
-      } catch {
-        if (!cancelled) setIsModerator(false);
-      }
-    }
-
-    void checkModerator();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [userId]);
-
-  if (loading) {
-    return (
-      <div className="h-9 w-24 animate-pulse rounded-xl bg-white/5" aria-hidden="true" />
-    );
-  }
-
-  if (!user) {
-    return (
-      <button
-        type="button"
-        onClick={() =>
-          openAuthModal(
-            "Sign in to like games, save favourites and build in the Studio.",
-          )
-        }
-        className="flex h-9 shrink-0 items-center rounded-xl bg-accent px-3 text-xs font-semibold text-[#04120a] transition hover:brightness-110 sm:px-4 sm:text-sm"
-      >
-        Sign in
-      </button>
-    );
-  }
-
-  const metadataUsername = user.user_metadata?.username;
-  const profileUsername =
-    typeof metadataUsername === "string" && metadataUsername.length > 0
-      ? metadataUsername
-      : "player";
-  const displayName = developer?.developer_name ?? profileUsername;
-
-  return (
-    <div className="flex shrink-0 items-center gap-2">
-      <NotificationCenter />
-
-      {userId && isModerator && (
-        <Link
-          href="/moderation"
-          aria-label="Open moderation inbox"
-          title="Moderation inbox"
-          className="flex h-9 items-center gap-1.5 rounded-xl border border-amber-400/30 bg-amber-400/10 px-2.5 text-xs font-medium text-amber-200 transition-colors hover:bg-amber-400/20 sm:px-3"
-        >
-          <ShieldCheck className="h-4 w-4" />
-          <span className="hidden sm:inline">Moderation</span>
-        </Link>
-      )}
-
-      {developer ? (
-        <span
-          title={`Developer account · ${developer.team_name}`}
-          className="hidden max-w-[160px] items-center gap-1.5 truncate rounded-xl border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs font-medium text-accent sm:flex"
-        >
-          <Sparkles className="h-3.5 w-3.5 shrink-0" />
-          <span className="truncate">{displayName}</span>
-          <span className="rounded bg-accent/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
-            Dev
-          </span>
-        </span>
-      ) : (
-        <span className="hidden max-w-[140px] truncate rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-300 sm:block">
-          @{displayName}
-        </span>
-      )}
-      <button
-        type="button"
-        onClick={async () => {
-          await signOut();
-          router.push("/");
-        }}
-        aria-label="Sign out"
-        className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-slate-300 transition-colors hover:border-white/20 hover:text-white"
-      >
-        <LogOut className="h-4 w-4" />
-      </button>
-    </div>
-  );
-}
