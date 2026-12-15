@@ -8,6 +8,7 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Gamepad2,
@@ -301,6 +302,7 @@ export function AuthForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const router = useRouter();
 
   async function handleSubmit(event: FormEvent) {
@@ -317,6 +319,11 @@ export function AuthForm({
 
       if (password.length < 6) {
         setError("Password must be at least 6 characters.");
+        return;
+      }
+
+      if (!acceptedTerms) {
+        setError("Please agree to the terms and confirm you are 13 or older.");
         return;
       }
     }
@@ -485,6 +492,32 @@ export function AuthForm({
         />
       </label>
 
+      {mode === "signup" && (
+        <label className="flex items-start gap-2.5 rounded-xl border border-white/[0.08] bg-white/[0.03] p-3 text-xs leading-5 text-slate-400">
+          <input
+            type="checkbox"
+            checked={acceptedTerms}
+            onChange={(event) => setAcceptedTerms(event.target.checked)}
+            className="mt-0.5 h-4 w-4 shrink-0 accent-[#22c55e]"
+          />
+          <span>
+            I am 13 or older and agree to the{" "}
+            <Link href="/terms" className="text-accent hover:underline">
+              Terms
+            </Link>
+            ,{" "}
+            <Link href="/privacy" className="text-accent hover:underline">
+              Privacy Policy
+            </Link>{" "}
+            and{" "}
+            <Link href="/content-policy" className="text-accent hover:underline">
+              Content Policy
+            </Link>
+            .
+          </span>
+        </label>
+      )}
+
       {error && (
         <p className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
           <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -494,7 +527,7 @@ export function AuthForm({
 
       <button
         type="submit"
-        disabled={busy}
+        disabled={busy || (mode === "signup" && !acceptedTerms)}
         className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-[#04120a] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:brightness-100"
       >
         {busy && <Loader className="h-4 w-4 animate-spin" />}

@@ -23,6 +23,17 @@ export function ClickStats({
   const [open, setOpen] = useState<ListKind | null>(null);
 
   useEffect(() => {
+    if (!open) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(null);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open]);
+
+  useEffect(() => {
     let cancelled = false;
 
     queueMicrotask(async () => {

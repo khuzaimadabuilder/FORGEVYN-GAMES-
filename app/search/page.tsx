@@ -4,6 +4,7 @@ import {
   Suspense,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -69,8 +70,31 @@ function SearchContent() {
   const [error, setError] = useState<string | null>(null);
   const [devIds, setDevIds] = useState<Set<string>>(new Set());
   const [recent, setRecent] = useState<string[]>([]);
+  const searchRef = useRef<HTMLInputElement | null>(null);
 
   const userId = user?.id ?? null;
+
+  // "/" jumps into search from anywhere on the page.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "/") return;
+
+      const target = event.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        (target instanceof HTMLElement && target.isContentEditable)
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      searchRef.current?.focus();
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -220,11 +244,13 @@ function SearchContent() {
         <div className="relative mt-4">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
           <input
+            ref={searchRef}
             type="search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter") remember(query);
+              if (event.key === "Escape") event.currentTarget.blur();
             }}
             placeholder="Search accounts, games or #tags"
             aria-label="Search ForgeVyn"

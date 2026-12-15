@@ -3,6 +3,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { AuthProvider } from "@/components/auth-modal";
 import { AppSidebar } from "@/components/app-sidebar";
+import { OfflineBanner } from "@/components/offline-banner";
 import { ToastProvider } from "@/components/toast";
 import "./globals.css";
 
@@ -141,6 +142,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               id="main-content"
               className="flex min-w-0 flex-1 flex-col pb-16 sm:pb-0"
             >
+              <OfflineBanner />
               {children}
             </main>
           </div>

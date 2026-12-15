@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
-  CheckCircle2,
   Loader,
   LogOut,
   Lock,
@@ -15,6 +14,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
+import { useToast } from "@/components/toast";
 import {
   getProfileById,
   listBlockedUsers,
@@ -27,6 +27,7 @@ import {
 
 export default function SettingsPage() {
   const { user, loading, openAuthModal, signOut } = useAuth();
+  const { showToast } = useToast();
   const router = useRouter();
 
   const [profile, setProfile] = useState<ProfileRow | null>(null);
@@ -36,7 +37,6 @@ export default function SettingsPage() {
   const [messageBusy, setMessageBusy] = useState(false);
   const [unblocking, setUnblocking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!user) return;
@@ -103,7 +103,6 @@ export default function SettingsPage() {
     const next = !isPrivate;
     setBusy(true);
     setError(null);
-    setNotice(null);
     setProfile({ ...profile, is_private: next });
 
     const updateError = await setAccountPrivacy(user!.id, next);
@@ -115,10 +114,11 @@ export default function SettingsPage() {
       return;
     }
 
-    setNotice(
+    showToast(
       next
-        ? "Your account is private. Only people you clicked can click you."
-        : "Your account is public.",
+        ? "Your account is now private."
+        : "Your account is now public.",
+      "success",
     );
   }
 
@@ -128,7 +128,6 @@ export default function SettingsPage() {
     const next = !profile.message_requests_enabled;
     setMessageBusy(true);
     setError(null);
-    setNotice(null);
     setProfile({ ...profile, message_requests_enabled: next });
 
     const updateError = await setMessageRequests(user!.id, next);
@@ -140,10 +139,9 @@ export default function SettingsPage() {
       return;
     }
 
-    setNotice(
-      next
-        ? "Message requests are on."
-        : "Message requests are off.",
+    showToast(
+      next ? "Message requests are on." : "Message requests are off.",
+      "success",
     );
   }
 
@@ -194,13 +192,6 @@ export default function SettingsPage() {
           {error}
         </p>
       )}
-      {notice && (
-        <p className="mt-4 flex items-center gap-2 rounded-xl border border-accent/30 bg-accent/10 p-3 text-xs text-accent">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          {notice}
-        </p>
-      )}
-
       <section className="mt-5 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
         <h2 className="text-sm font-semibold text-white">Account</h2>
         <p className="mt-1 text-xs text-slate-500">

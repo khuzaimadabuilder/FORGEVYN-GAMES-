@@ -181,6 +181,13 @@ function Inbox({ userId }: { userId: string }) {
   const chats = visible.filter((row) => row.status !== "pending");
 
   async function answerRequest(row: InboxRow, accept: boolean) {
+    if (
+      !accept &&
+      !window.confirm(`Decline @${row.username}'s message request?`)
+    ) {
+      return;
+    }
+
     await respondMessageRequest(row.id, accept);
     await load();
     window.dispatchEvent(new Event("forgevyn:unread"));

@@ -118,6 +118,15 @@ function PublicProfileContent() {
 
     if (!profile || busy) return;
 
+    if (
+      !social?.blockedByMe &&
+      !window.confirm(
+        `Block @${profile.username}? They won't be able to click or message you.`,
+      )
+    ) {
+      return;
+    }
+
     setBusy(true);
     setError(null);
 

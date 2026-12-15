@@ -16,6 +16,7 @@ import {
   AlertTriangle,
   Bookmark,
   CheckCircle2,
+  Copy,
   Flag,
   Gamepad2,
   Heart,
@@ -702,7 +703,26 @@ function ShortsCard({
         </button>
 
         {menuOpen && (
-          <div className="animate-pop absolute right-0 top-11 w-36 overflow-hidden rounded-xl border border-white/10 bg-[#0b1220] shadow-2xl">
+          <div className="animate-pop absolute right-0 top-11 w-40 overflow-hidden rounded-xl border border-white/10 bg-[#0b1220] shadow-2xl">
+            <button
+              type="button"
+              onClick={async () => {
+                setMenuOpen(false);
+                try {
+                  await navigator.clipboard.writeText(
+                    `${window.location.origin}/?start=${game.id}`,
+                  );
+                  setShareNotice("Link copied");
+                  window.setTimeout(() => setShareNotice(null), 1800);
+                } catch {
+                  // Clipboard can be unavailable on insecure origins.
+                }
+              }}
+              className="flex w-full items-center gap-2 px-3 py-2.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/5 hover:text-accent"
+            >
+              <Copy className="h-3.5 w-3.5" />
+              Copy link
+            </button>
             <button
               type="button"
               onClick={() => {

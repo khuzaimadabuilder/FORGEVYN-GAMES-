@@ -143,7 +143,7 @@ Apply `supabase/discovery-feed.sql` in the Supabase SQL editor before deploying 
 - Game hashtags power discovery. Developers can set them in Studio → Game Library or with the `hashtags` argument on MCP `deploy_game` / `update_game`.
 - Navigation is an icon rail on desktop (Feed, Search, Messages, Studio, Profile, Settings) and an icon bar on mobile. The feed shows one 9:16 game at a time with swipe scrolling and ArrowUp/ArrowDown navigation; `/search` has All / Accounts / Games tabs.
 
-Apply `supabase/social-profile-chat.sql`, `supabase/chat-instant-keys.sql`, `supabase/privacy-blocks.sql`, `supabase/chat-auto-conversations.sql`, `supabase/social-chat-polish.sql` and `supabase/chat-requests.sql` in the Supabase SQL editor to add these tables, RPCs and storage policies.
+Apply `supabase/social-profile-chat.sql`, `supabase/chat-instant-keys.sql`, `supabase/privacy-blocks.sql`, `supabase/chat-auto-conversations.sql`, `supabase/social-chat-polish.sql`, `supabase/chat-requests.sql` and `supabase/chat-polish.sql` in the Supabase SQL editor to add these tables, RPCs and storage policies.
 
 Server environment required for deploy/update (never commit secrets):
 

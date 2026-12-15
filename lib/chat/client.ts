@@ -253,6 +253,26 @@ export async function getMessages(
   return data as MessageRow[];
 }
 
+export async function getPeerLastRead(
+  conversationId: string,
+  userId: string,
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("conversation_participants")
+    .select("last_read_at")
+    .eq("conversation_id", conversationId)
+    .neq("user_id", userId)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  return typeof data.last_read_at === "string" ? data.last_read_at : null;
+}
+
+export async function deleteMessage(id: string): Promise<string | null> {
+  const { error } = await supabase.from("messages").delete().eq("id", id);
+  return error?.message ?? null;
+}
+
 export async function sendMessage(input: {
   conversationId: string;
   senderId: string;

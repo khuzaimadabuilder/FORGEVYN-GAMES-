@@ -17,17 +17,22 @@ import {
   ArrowLeft,
   Loader,
   MessageCircle,
+  MoreHorizontal,
   Search,
   Send,
+  ShieldBan,
+  Trash2,
   UserRound,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
 import { supabase } from "@/lib/supabase/client";
 import { useChatIdentity } from "@/lib/chat/use-chat-identity";
 import {
+  deleteMessage,
   getConversationState,
   getMessages,
   getOtherPeer,
+  getPeerLastRead,
   getPublicKey,
   respondMessageRequest,
   sendMessage,
@@ -35,6 +40,7 @@ import {
   type ConversationState,
   type MessageRow,
 } from "@/lib/chat/client";
+import { blockUser } from "@/lib/social/client";
 import { decryptMessage, deriveSharedKey, encryptMessage } from "@/lib/chat/crypto";
 
 export default function ChatThreadPage() {
@@ -118,6 +124,8 @@ function ChatThread({
   const [searchOpen, setSearchOpen] = useState(false);
   const [showJump, setShowJump] = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
+  const [peerLastRead, setPeerLastRead] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const typingTimerRef = useRef<number | null>(null);
   const lastTypingSentRef = useRef(0);
@@ -138,15 +146,17 @@ function ChatThread({
     setLoading(true);
     setError(null);
 
-    const [other, rows, state] = await Promise.all([
+    const [other, rows, state, lastRead] = await Promise.all([
       getOtherPeer(conversationId, userId),
       getMessages(conversationId),
       getConversationState(conversationId),
+      getPeerLastRead(conversationId, userId),
     ]);
 
     setPeer(other);
     setConversation(state);
     setMessages(rows);
+    setPeerLastRead(lastRead);
     setPeerKeyMissing(false);
     markRead();
 
@@ -298,9 +308,13 @@ function ChatThread({
     event.preventDefault();
     const text = draft.trim();
 
+    const sentByMeNow = messages.filter(
+      (item) => item.sender_id === userId,
+    ).length;
     const canSendNow =
       Boolean(sharedKey) &&
-      (conversation?.status !== "pending" || conversation.requestedBy === userId);
+      (conversation?.status !== "pending" ||
+        (conversation.requestedBy === userId && sentByMeNow === 0));
 
     if (!text || !sharedKey || !peer || sending || !canSendNow) return;
 
@@ -335,9 +349,51 @@ function ChatThread({
     }
   }
 
+  const sentByMe = messages.filter((item) => item.sender_id === userId).length;
+  const lastOwnId =
+    [...messages].reverse().find((item) => item.sender_id === userId)?.id ??
+    null;
   const canSend =
     Boolean(sharedKey) &&
-    (conversation?.status !== "pending" || conversation.requestedBy === userId);
+    (conversation?.status !== "pending" ||
+      (conversation.requestedBy === userId && sentByMe === 0));
+
+  async function handleDelete(id: string) {
+    if (!window.confirm("Delete this message?")) return;
+
+    const result = await deleteMessage(id);
+    if (result) {
+      setError(result);
+      return;
+    }
+
+    setMessages((current) => current.filter((item) => item.id !== id));
+    setTexts((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  }
+
+  async function handleBlock() {
+    if (!peer) return;
+
+    if (
+      !window.confirm(
+        `Block @${peer.username}? They won't be able to message you again.`,
+      )
+    ) {
+      return;
+    }
+
+    const result = await blockUser(peer.id);
+    if (result) {
+      setError(result);
+      return;
+    }
+
+    router.replace("/messages");
+  }
 
   async function answerRequest(accept: boolean) {
     const result = await respondMessageRequest(conversationId, accept);
@@ -396,6 +452,34 @@ function ChatThread({
         >
           <Search className="h-4 w-4" />
         </button>
+
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((value) => !value)}
+            aria-label="Chat options"
+            aria-expanded={menuOpen}
+            className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </button>
+
+          {menuOpen && peer && (
+            <div className="animate-pop absolute right-0 top-11 z-20 w-44 overflow-hidden rounded-xl border border-white/10 bg-[#0b1220] shadow-2xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void handleBlock();
+                }}
+                className="flex w-full items-center gap-2 px-3 py-2.5 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/10"
+              >
+                <ShieldBan className="h-3.5 w-3.5" />
+                Block @{peer.username}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {searchOpen && (
@@ -441,7 +525,7 @@ function ChatThread({
           {conversation.requestedBy === userId ? (
             <p>
               <span className="font-medium text-white">Message request sent.</span>{" "}
-              You can keep writing until @{peer?.username ?? "they"} accepts.
+              You can send one message until @{peer?.username ?? "they"} accepts.
             </p>
           ) : (
             <>
@@ -527,20 +611,48 @@ function ChatThread({
                     </div>
                   )}
                   <div
-                    className={`animate-fade-in flex ${
+                    className={`animate-fade-in group flex items-end gap-1.5 ${
                       message.sender_id === userId
                         ? "justify-end"
                         : "justify-start"
                     }`}
                   >
+                    {message.sender_id === userId && (
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(message.id)}
+                        aria-label="Delete message"
+                        className="mb-1 rounded-lg p-1.5 text-slate-500 opacity-0 transition-colors hover:bg-white/10 hover:text-rose-300 focus-visible:opacity-100 group-hover:opacity-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+
                     <div
-                      className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm ${
+                      className={`flex max-w-[85%] flex-col ${
                         message.sender_id === userId
-                          ? "rounded-br-md bg-accent text-[#04120a]"
-                          : "rounded-bl-md border border-white/[0.08] bg-white/[0.05] text-slate-100"
+                          ? "items-end"
+                          : "items-start"
                       }`}
                     >
-                      {texts[message.id] ?? "Decrypting…"}
+                      <div
+                        className={`whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm ${
+                          message.sender_id === userId
+                            ? "rounded-br-md bg-accent text-[#04120a]"
+                            : "rounded-bl-md border border-white/[0.08] bg-white/[0.05] text-slate-100"
+                        }`}
+                      >
+                        {texts[message.id] ?? "Decrypting…"}
+                      </div>
+
+                      {message.id === lastOwnId &&
+                        peerLastRead &&
+                        new Date(peerLastRead).getTime() >=
+                          new Date(message.created_at).getTime() && (
+                          <span className="mt-0.5 text-[10px] text-slate-500">
+                            Seen
+                          </span>
+                        )}
                     </div>
                   </div>
                 </Fragment>
@@ -600,11 +712,13 @@ function ChatThread({
             conversation?.status === "pending" &&
             conversation.requestedBy !== userId
               ? "Accept the request to reply"
-              : sharedKey
-                ? "Write a message…"
-                : peerKeyMissing
-                  ? "Waiting for them to join chat…"
-                  : "Chat is loading…"
+              : conversation?.status === "pending" && sentByMe > 0
+                ? "Waiting for them to accept"
+                : sharedKey
+                  ? "Write a message…"
+                  : peerKeyMissing
+                    ? "Waiting for them to join chat…"
+                    : "Chat is loading…"
           }
           disabled={!canSend || sending}
           className="min-h-11 max-h-[120px] min-w-0 flex-1 resize-none rounded-xl border border-white/[0.08] bg-black/30 px-4 py-3 text-sm text-white placeholder:text-slate-600 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:opacity-50"

@@ -1,0 +1,91 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+
+export const metadata: Metadata = { title: "Terms of Service" };
+
+export default function TermsPage() {
+  return (
+    <div className="mx-auto w-full max-w-3xl px-4 pb-16 pt-8 sm:px-6">
+      <Link href="/" className="text-xs font-medium text-slate-400 hover:text-accent">
+        ← Back to ForgeVyn
+      </Link>
+      <h1 className="mt-4 text-3xl font-semibold tracking-tight text-white">
+        Terms of Service
+      </h1>
+      <p className="mt-2 text-sm text-slate-500">Last updated: December 2026</p>
+
+      <div className="mt-8 space-y-7 text-sm leading-6 text-slate-300">
+        <section>
+          <h2 className="text-base font-semibold text-white">1. Who can use ForgeVyn</h2>
+          <p className="mt-1.5">
+            You must be at least 13 years old (or the minimum age in your
+            country) to create an account. If you are under 18, you need a
+            parent or guardian&apos;s permission.
+          </p>
+        </section>
+
+        <section>
+          <h2 className="text-base font-semibold text-white">2. Your account</h2>
+          <p className="mt-1.5">
+            You are responsible for your account and for keeping your login
+            secure. Use accurate information, and do not impersonate someone
+            else. You can delete your account at any time from Settings.
+          </p>
+        </section>
+
+        <section>
+          <h2 className="text-base font-semibold text-white">3. Games you publish</h2>
+          <p className="mt-1.5">
+            You keep ownership of the games you create. By publishing on
+            ForgeVyn you give us permission to host, display and distribute
+            them on the platform. You must have the rights to everything you
+            upload, and your games must follow the{" "}
+            <Link href="/content-policy" className="text-accent hover:underline">
+              Content Policy
+            </Link>
+            .
+          </p>
+        </section>
+
+        <section>
+          <h2 className="text-base font-semibold text-white">4. Earnings</h2>
+          <p className="mt-1.5">
+            Creator earnings depend on real engagement and ad revenue.
+            Manipulating plays, clicks or impressions can forfeit earnings.
+            Monetization requires 10,000 plays and 10,000 minutes of active play
+            time, plus review.
+          </p>
+        </section>
+
+        <section>
+          <h2 className="text-base font-semibold text-white">5. Moderation</h2>
+          <p className="mt-1.5">
+            We may remove content or suspend accounts that break these terms or
+            the Content Policy. Banned games are locked and cannot be
+            republished.
+          </p>
+        </section>
+
+        <section>
+          <h2 className="text-base font-semibold text-white">6. No warranty</h2>
+          <p className="mt-1.5">
+            ForgeVyn is provided &quot;as is&quot;. Games are made by the
+            community, and we do not guarantee that any game or the service will
+            always be available or error-free.
+          </p>
+        </section>
+
+        <section>
+          <h2 className="text-base font-semibold text-white">7. Contact</h2>
+          <p className="mt-1.5">
+            Questions about these terms? Email{" "}
+            <a href="mailto:support@forgevyn.com" className="text-accent hover:underline">
+              support@forgevyn.com
+            </a>
+            .
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}

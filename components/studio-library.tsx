@@ -8,15 +8,19 @@ import {
   Loader,
   Lock,
   MoreHorizontal,
+  Play,
   Rocket,
   Save,
   Search,
   Trash2,
   Undo2,
+  X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "@/components/auth-modal";
 import { formatStorage, getStorageStatus } from "@/lib/storage";
+import { injectCrashBridge } from "@/lib/game-crash";
+import { injectHostBridge } from "@/lib/game-host-bridge";
 import {
   compressThumbnail,
   type CompressedThumbnail,
@@ -132,6 +136,13 @@ export function StudioLibrary() {
             <p className="font-semibold text-white">
               {formatStorage(storageStatus.usedBytes)} / {formatStorage(storageStatus.limitBytes)}
             </p>
+            {storageStatus.limitBytes > 0 &&
+              storageStatus.usedBytes / storageStatus.limitBytes >= 0.8 && (
+                <p className="mt-1 inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] font-medium text-amber-200">
+                  <AlertTriangle className="h-3 w-3" />
+                  Near your 5 GB limit
+                </p>
+              )}
           </div>
         </div>
 
@@ -279,6 +290,7 @@ function LibraryGameCard({
   const [selectedThumbnail, setSelectedThumbnail] =
     useState<CompressedThumbnail | null>(null);
   const [selectionError, setSelectionError] = useState<string | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const locked = game.status === "banned";
   const published = game.status === "published";
@@ -447,6 +459,12 @@ function LibraryGameCard({
 
   async function setPublished(next: boolean) {
     if (busy || locked) return;
+    if (
+      !next &&
+      !window.confirm(`Unpublish "${game.title}"? It will leave the feed.`)
+    ) {
+      return;
+    }
 
     setBusy(true);
     const { error } = await supabase.rpc("library_set_published", {
@@ -648,6 +666,17 @@ function LibraryGameCard({
       </div>
 
       <div className="mt-5 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => setPreviewOpen(true)}
+          disabled={!hasBuild}
+          title={hasBuild ? undefined : "Deploy a playable build through MCP first."}
+          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-slate-200 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Play className="h-3.5 w-3.5" />
+          Preview
+        </button>
+
         {published ? (
           <button
             type="button"
@@ -691,6 +720,36 @@ function LibraryGameCard({
           </div>
         </details>
       </div>
+
+      {previewOpen && (
+        <div
+          className="animate-fade-in fixed inset-0 z-[150] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm"
+          onClick={() => setPreviewOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${game.title} preview`}
+        >
+          <div
+            className="animate-pop relative aspect-[9/16] h-[min(80dvh,calc(94vw*16/9))] overflow-hidden rounded-2xl border border-white/10 bg-black shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <iframe
+              srcDoc={injectHostBridge(injectCrashBridge(game.game_code))}
+              title={`${game.title} preview`}
+              sandbox="allow-scripts"
+              className="h-full w-full border-0"
+            />
+            <button
+              type="button"
+              onClick={() => setPreviewOpen(false)}
+              aria-label="Close preview"
+              className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-black/60 text-white backdrop-blur transition-colors hover:bg-white/15"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
     </article>
   );
 }
