@@ -34,7 +34,15 @@ export function AppSidebar() {
   const [isModerator, setIsModerator] = useState(false);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [unreadMessages, setUnreadMessages] = useState(0);
+  const [unreadTick, setUnreadTick] = useState(0);
   const [moreOpen, setMoreOpen] = useState(false);
+
+  // Chat pages announce when messages are read so the badge clears instantly.
+  useEffect(() => {
+    const onUnreadChange = () => setUnreadTick((value) => value + 1);
+    window.addEventListener("forgevyn:unread", onUnreadChange);
+    return () => window.removeEventListener("forgevyn:unread", onUnreadChange);
+  }, []);
 
   useEffect(() => {
     if (!user) {
@@ -83,7 +91,7 @@ export function AppSidebar() {
     return () => {
       cancelled = true;
     };
-  }, [user, pathname]);
+  }, [user, pathname, unreadTick]);
 
   const contentItems: NavItem[] = [
     {

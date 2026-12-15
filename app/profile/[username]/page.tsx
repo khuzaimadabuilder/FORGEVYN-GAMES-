@@ -206,20 +206,17 @@ function PublicProfileContent() {
                   showCounts={false}
                   onChange={() => setStatsVersion((value) => value + 1)}
                 />
-                {social?.clicked &&
-                  social.clickedYou &&
-                  !social.blockedByMe &&
-                  !social.blockedMe && (
-                    <button
-                      type="button"
-                      onClick={() => void startChat()}
-                      disabled={busy}
-                      className="inline-flex h-10 items-center gap-2 rounded-xl border border-accent/40 bg-accent/10 px-4 text-sm font-medium text-accent transition-colors hover:bg-accent/15 disabled:opacity-50"
-                    >
-                      <MessageCircle className="h-4 w-4" />
-                      {busy ? "Opening…" : "Message"}
-                    </button>
-                  )}
+                {!social?.blockedByMe && !social?.blockedMe && (
+                  <button
+                    type="button"
+                    onClick={() => void startChat()}
+                    disabled={busy}
+                    className="inline-flex h-10 items-center gap-2 rounded-xl border border-accent/40 bg-accent/10 px-4 text-sm font-medium text-accent transition-colors hover:bg-accent/15 disabled:opacity-50"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    {busy ? "Opening…" : "Message"}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => void toggleBlock()}

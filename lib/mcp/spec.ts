@@ -311,6 +311,13 @@ export const MCP_TOOLS = [
           description:
             "Optional starter template the game was built from. Used for personalized discovery.",
         },
+        hashtags: {
+          type: "array",
+          maxItems: 10,
+          description:
+            "Optional discovery tags, e.g. [\"arcade\",\"runner\"]. Letters, numbers and underscores, max 24 chars each.",
+          items: { type: "string", minLength: 1, maxLength: 24 },
+        },
       },
     },
   },
@@ -340,6 +347,13 @@ export const MCP_TOOLS = [
           enum: [...STARTER_TEMPLATE_IDS],
           description:
             "Optional starter template to tag this game for personalized discovery.",
+        },
+        hashtags: {
+          type: "array",
+          maxItems: 10,
+          description:
+            "Optional discovery tags, e.g. [\"arcade\",\"runner\"]. Replaces existing tags.",
+          items: { type: "string", minLength: 1, maxLength: 24 },
         },
       },
     },

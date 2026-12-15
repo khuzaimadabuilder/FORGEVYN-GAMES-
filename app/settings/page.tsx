@@ -19,6 +19,7 @@ import {
   getProfileById,
   listBlockedUsers,
   setAccountPrivacy,
+  setMessageRequests,
   unblockUser,
   type BlockedProfile,
   type ProfileRow,
@@ -32,6 +33,7 @@ export default function SettingsPage() {
   const [blocked, setBlocked] = useState<BlockedProfile[]>([]);
   const [blockedFilter, setBlockedFilter] = useState("");
   const [busy, setBusy] = useState(false);
+  const [messageBusy, setMessageBusy] = useState(false);
   const [unblocking, setUnblocking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -117,6 +119,31 @@ export default function SettingsPage() {
       next
         ? "Your account is private. Only people you clicked can click you."
         : "Your account is public.",
+    );
+  }
+
+  async function toggleMessageRequests() {
+    if (!profile || messageBusy) return;
+
+    const next = !profile.message_requests_enabled;
+    setMessageBusy(true);
+    setError(null);
+    setNotice(null);
+    setProfile({ ...profile, message_requests_enabled: next });
+
+    const updateError = await setMessageRequests(user!.id, next);
+    setMessageBusy(false);
+
+    if (updateError) {
+      setProfile({ ...profile, message_requests_enabled: !next });
+      setError(updateError);
+      return;
+    }
+
+    setNotice(
+      next
+        ? "Message requests are on."
+        : "Message requests are off.",
     );
   }
 
@@ -256,6 +283,40 @@ export default function SettingsPage() {
               Private
             </span>
           </div>
+        </div>
+      </section>
+
+      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+              <MessageCircle className="h-4 w-4 text-accent" />
+              Message requests
+            </h2>
+            <p className="mt-1 max-w-md text-xs leading-5 text-slate-500">
+              When on, people you haven&apos;t clicked must send a request
+              before they can message you. Private accounts always ask for a
+              request from people you haven&apos;t clicked.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={profile?.message_requests_enabled ?? false}
+            aria-label="Message requests"
+            onClick={() => void toggleMessageRequests()}
+            disabled={!profile || messageBusy}
+            className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+              profile?.message_requests_enabled ? "bg-accent" : "bg-white/15"
+            }`}
+          >
+            <span
+              className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${
+                profile?.message_requests_enabled ? "left-6" : "left-1"
+              }`}
+            />
+          </button>
         </div>
       </section>
 

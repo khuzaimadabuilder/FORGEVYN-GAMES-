@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   ArrowLeft,
   Loader,
-  Lock,
   MessageCircle,
   Search,
   UserRound,
@@ -14,6 +13,7 @@ import { useAuth } from "@/components/auth-modal";
 import { supabase } from "@/lib/supabase/client";
 import {
   listConversations,
+  respondMessageRequest,
   type ConversationSummary,
 } from "@/lib/chat/client";
 
@@ -26,6 +26,8 @@ type InboxRow = {
   lastMessageAt: string | null;
   unread: number;
   createdAt: string;
+  status: string;
+  requestedBy: string | null;
 };
 
 function formatWhen(value: string | null): string {
@@ -61,6 +63,9 @@ function fromSummary(row: Record<string, unknown>): InboxRow {
       typeof row.last_message_at === "string" ? row.last_message_at : null,
     unread: Number(row.unread_count ?? 0),
     createdAt: String(row.created_at ?? new Date().toISOString()),
+    status: String(row.status ?? "accepted"),
+    requestedBy:
+      typeof row.requested_by === "string" ? row.requested_by : null,
   };
 }
 
@@ -74,6 +79,8 @@ function fromConversation(row: ConversationSummary): InboxRow {
     lastMessageAt: null,
     unread: 0,
     createdAt: row.created_at,
+    status: row.status,
+    requestedBy: row.requestedBy,
   };
 }
 
@@ -99,11 +106,11 @@ export default function MessagesPage() {
             Sign in to see messages
           </h1>
           <p className="mt-2 text-sm text-slate-400">
-            Direct messages are private and end-to-end encrypted.
+            Direct messages are private.
           </p>
           <button
             type="button"
-            onClick={() => openAuthModal("Sign in to open encrypted messages.")}
+            onClick={() => openAuthModal("Sign in to open your messages.")}
             className="mt-6 flex h-11 w-full items-center justify-center rounded-xl bg-accent text-sm font-semibold text-[#04120a] transition hover:brightness-110"
           >
             Sign in
@@ -128,11 +135,28 @@ function Inbox({ userId }: { userId: string }) {
 
     const summary = await supabase.rpc("conversation_summaries");
 
-    if (!summary.error && Array.isArray(summary.data)) {
-      setRows(summary.data.map((row) => fromSummary(row as Record<string, unknown>)));
-    } else {
-      const fallback = await listConversations(userId);
-      setRows(fallback.map(fromConversation));
+    const nextRows =
+      !summary.error && Array.isArray(summary.data)
+        ? summary.data.map((row) => fromSummary(row as Record<string, unknown>))
+        : (await listConversations(userId)).map(fromConversation);
+
+    setRows(nextRows);
+
+    // Opening the inbox clears its unread badges and the sidebar count.
+    const unreadRows = nextRows.filter((row) => row.unread > 0);
+    if (unreadRows.length > 0) {
+      await Promise.all(
+        unreadRows.map((row) =>
+          supabase.rpc("mark_conversation_read", {
+            p_conversation_id: row.id,
+          }),
+        ),
+      );
+
+      setRows((current) =>
+        current.map((row) => ({ ...row, unread: 0 })),
+      );
+      window.dispatchEvent(new Event("forgevyn:unread"));
     }
 
     setLoading(false);
@@ -153,6 +177,15 @@ function Inbox({ userId }: { userId: string }) {
       )
     : rows;
 
+  const requests = visible.filter((row) => row.status === "pending");
+  const chats = visible.filter((row) => row.status !== "pending");
+
+  async function answerRequest(row: InboxRow, accept: boolean) {
+    await respondMessageRequest(row.id, accept);
+    await load();
+    window.dispatchEvent(new Event("forgevyn:unread"));
+  }
+
   return (
     <div className="mx-auto w-full max-w-2xl px-4 pb-16 pt-6 sm:px-6">
       <Link
@@ -169,13 +202,9 @@ function Inbox({ userId }: { userId: string }) {
             Messages
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Private chats with players you clicked both ways.
+            Your chats and message requests.
           </p>
         </div>
-        <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] text-slate-400">
-          <Lock className="h-3 w-3 text-accent" />
-          Encrypted
-        </span>
       </div>
 
       <div className="relative mt-5">
@@ -196,78 +225,152 @@ function Inbox({ userId }: { userId: string }) {
         </p>
       )}
 
-      <div className="mt-5 overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.03]">
+      <div className="mt-5 space-y-5">
         {loading ? (
-          <div className="divide-y divide-white/[0.06]">
-            {Array.from({ length: 4 }, (_, index) => (
-              <div key={index} className="flex items-center gap-3 px-4 py-4">
-                <div className="skeleton-shimmer h-11 w-11 rounded-full" />
-                <div className="flex-1 space-y-2">
-                  <div className="skeleton-shimmer h-3 w-32 rounded" />
-                  <div className="skeleton-shimmer h-3 w-48 rounded" />
+          <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.03]">
+            <div className="divide-y divide-white/[0.06]">
+              {Array.from({ length: 4 }, (_, index) => (
+                <div key={index} className="flex items-center gap-3 px-4 py-4">
+                  <div className="skeleton-shimmer h-11 w-11 rounded-full" />
+                  <div className="flex-1 space-y-2">
+                    <div className="skeleton-shimmer h-3 w-32 rounded" />
+                    <div className="skeleton-shimmer h-3 w-48 rounded" />
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        ) : visible.length === 0 ? (
-          <div className="px-6 py-14 text-center">
-            <MessageCircle className="mx-auto h-10 w-10 text-slate-600" />
-            <p className="mt-4 text-sm font-medium text-white">
-              {term ? "No conversations match" : "No conversations yet"}
-            </p>
-            <p className="mt-1 text-xs text-slate-500">
-              {term
-                ? "Try a different name."
-                : "Visit a player's profile, click each other, then send a message."}
-            </p>
+              ))}
+            </div>
           </div>
         ) : (
-          <ul className="divide-y divide-white/[0.06]">
-            {visible.map((row) => (
-              <li key={row.id}>
-                <Link
-                  href={`/messages/${row.id}`}
-                  className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.04]"
-                >
-                  <span className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/10 bg-black/30 text-slate-500">
-                    {row.avatarUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={row.avatarUrl}
-                        alt=""
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <UserRound className="h-5 w-5" />
-                    )}
-                    {row.unread > 0 && (
-                      <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-bold text-[#04120a]">
-                        {row.unread > 9 ? "9+" : row.unread}
-                      </span>
-                    )}
-                  </span>
+          <>
+            {requests.length > 0 && (
+              <section>
+                <h2 className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
+                  Message requests
+                </h2>
+                <ul className="mt-2 divide-y divide-white/[0.06] overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.03]">
+                  {requests.map((row) => (
+                    <li
+                      key={row.id}
+                      className="flex items-center gap-2 px-4 py-3.5"
+                    >
+                      <Link
+                        href={`/messages/${row.id}`}
+                        className="flex min-w-0 flex-1 items-center gap-3"
+                      >
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/10 bg-black/30 text-slate-500">
+                          {row.avatarUrl ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={row.avatarUrl}
+                              alt=""
+                              className="h-full w-full object-cover"
+                            />
+                          ) : (
+                            <UserRound className="h-5 w-5" />
+                          )}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-medium text-white">
+                            {row.displayName ?? row.username}
+                          </span>
+                          <span className="block truncate text-xs text-slate-500">
+                            @{row.username} ·{" "}
+                            {row.requestedBy === userId
+                              ? "Request sent"
+                              : "Wants to message you"}
+                          </span>
+                        </span>
+                      </Link>
 
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-medium text-white">
-                        {row.displayName ?? row.username}
-                      </span>
-                      <span className="shrink-0 text-[10px] text-slate-500">
-                        {formatWhen(row.lastMessageAt ?? row.createdAt)}
-                      </span>
-                    </span>
-                    <span className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-                      <span className="truncate">@{row.username}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="truncate">
-                        {row.lastMessageAt ? "Encrypted message" : "Say hi"}
-                      </span>
-                    </span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+                      {row.requestedBy !== userId && (
+                        <div className="flex shrink-0 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void answerRequest(row, true)}
+                            className="rounded-lg bg-accent px-2.5 py-1.5 text-[11px] font-semibold text-[#04120a] transition hover:brightness-110"
+                          >
+                            Accept
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void answerRequest(row, false)}
+                            className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition hover:text-rose-300"
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+
+            {(chats.length > 0 || requests.length === 0) && (
+              <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.03]">
+                {chats.length === 0 ? (
+                  <div className="px-6 py-14 text-center">
+                    <MessageCircle className="mx-auto h-10 w-10 text-slate-600" />
+                    <p className="mt-4 text-sm font-medium text-white">
+                      {term ? "No conversations match" : "No conversations yet"}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {term
+                        ? "Try a different name."
+                        : "Open a player's profile and send a message."}
+                    </p>
+                  </div>
+                ) : (
+                  <ul className="divide-y divide-white/[0.06]">
+                    {chats.map((row) => (
+                      <li key={row.id}>
+                        <Link
+                          href={`/messages/${row.id}`}
+                          className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.04]"
+                        >
+                          <span className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/10 bg-black/30 text-slate-500">
+                            {row.avatarUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={row.avatarUrl}
+                                alt=""
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <UserRound className="h-5 w-5" />
+                            )}
+                            {row.unread > 0 && (
+                              <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-bold text-[#04120a]">
+                                {row.unread > 9 ? "9+" : row.unread}
+                              </span>
+                            )}
+                          </span>
+
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center justify-between gap-2">
+                              <span className="truncate text-sm font-medium text-white">
+                                {row.displayName ?? row.username}
+                              </span>
+                              <span className="shrink-0 text-[10px] text-slate-500">
+                                {formatWhen(row.lastMessageAt ?? row.createdAt)}
+                              </span>
+                            </span>
+                            <span className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+                              <span className="truncate">@{row.username}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="truncate">
+                                {row.lastMessageAt ? "New message" : "Say hi"}
+                              </span>
+                            </span>
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

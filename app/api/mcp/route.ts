@@ -223,6 +223,33 @@ function readTemplate(args: ToolArgs, code: string): string | null {
   return inferTemplateSlug(code);
 }
 
+function readHashtags(args: ToolArgs): string[] | undefined {
+  const raw = args.hashtags;
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) {
+    throw new ToolError("hashtags must be an array of strings.");
+  }
+
+  const cleaned = raw.map((item) =>
+    typeof item === "string"
+      ? item.trim().replace(/^#/, "").toLowerCase()
+      : "",
+  );
+
+  if (cleaned.some((tag) => !/^[a-z0-9_]{1,24}$/.test(tag))) {
+    throw new ToolError(
+      "Each hashtag must be 1-24 letters, numbers or underscores.",
+    );
+  }
+
+  const unique = [...new Set(cleaned)];
+  if (unique.length > 10) {
+    throw new ToolError("Use at most 10 hashtags.");
+  }
+
+  return unique;
+}
+
 async function loadQuota(userId: string) {
   const admin = getAdminSupabase();
 
@@ -309,7 +336,7 @@ async function handleDeploy(
     game_code: code,
     bundle_path: bundlePath,
     aspect_ratio: FORGEVYN_RATIO,
-    hashtags: [],
+    hashtags: readHashtags(args) ?? [],
     template_slug: readTemplate(args, code),
     status: "draft",
     is_published: false,
@@ -403,6 +430,7 @@ async function handleUpdate(
     : code !== undefined
       ? inferTemplateSlug(code)
       : null;
+  const nextHashtags = readHashtags(args);
 
   const { error: updateError } = await admin
     .from("games")
@@ -413,6 +441,7 @@ async function handleUpdate(
       bundle_path: bundlePath,
       version: nextVersion,
       ...(nextTemplate ? { template_slug: nextTemplate } : {}),
+      ...(nextHashtags !== undefined ? { hashtags: nextHashtags } : {}),
     })
     .eq("id", gameId)
     .eq("creator_id", auth.userId);

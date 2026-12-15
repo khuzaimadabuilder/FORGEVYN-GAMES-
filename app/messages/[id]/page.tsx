@@ -11,7 +11,7 @@ import {
   type FormEvent,
 } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import {
   ArrowDown,
   ArrowLeft,
@@ -25,11 +25,14 @@ import { useAuth } from "@/components/auth-modal";
 import { supabase } from "@/lib/supabase/client";
 import { useChatIdentity } from "@/lib/chat/use-chat-identity";
 import {
+  getConversationState,
   getMessages,
   getOtherPeer,
   getPublicKey,
+  respondMessageRequest,
   sendMessage,
   type ChatPeer,
+  type ConversationState,
   type MessageRow,
 } from "@/lib/chat/client";
 import { decryptMessage, deriveSharedKey, encryptMessage } from "@/lib/chat/crypto";
@@ -68,7 +71,7 @@ function ChatThreadContent() {
           <h1 className="text-xl font-semibold text-white">Sign in to chat</h1>
           <button
             type="button"
-            onClick={() => openAuthModal("Sign in to open encrypted messages.")}
+            onClick={() => openAuthModal("Sign in to open your messages.")}
             className="mt-6 flex h-11 w-full items-center justify-center rounded-xl bg-accent text-sm font-semibold text-[#04120a]"
           >
             Sign in
@@ -99,7 +102,11 @@ function ChatThread({
     loading: keyLoading,
     error: keyError,
   } = useChatIdentity(userId);
+  const router = useRouter();
   const [peer, setPeer] = useState<ChatPeer | null>(null);
+  const [conversation, setConversation] = useState<ConversationState | null>(
+    null,
+  );
   const [sharedKey, setSharedKey] = useState<CryptoKey | null>(null);
   const [peerKeyMissing, setPeerKeyMissing] = useState(false);
   const [messages, setMessages] = useState<MessageRow[]>([]);
@@ -110,15 +117,19 @@ function ChatThread({
   const [search, setSearch] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [showJump, setShowJump] = useState(false);
+  const [peerTyping, setPeerTyping] = useState(false);
+  const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const typingTimerRef = useRef<number | null>(null);
+  const lastTypingSentRef = useRef(0);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const atBottomRef = useRef(true);
 
   const markRead = useCallback(() => {
-    void supabase.rpc("mark_conversation_read", {
-      p_conversation_id: conversationId,
-    });
+    void supabase
+      .rpc("mark_conversation_read", { p_conversation_id: conversationId })
+      .then(() => window.dispatchEvent(new Event("forgevyn:unread")));
   }, [conversationId]);
 
   const load = useCallback(async () => {
@@ -127,12 +138,14 @@ function ChatThread({
     setLoading(true);
     setError(null);
 
-    const [other, rows] = await Promise.all([
+    const [other, rows, state] = await Promise.all([
       getOtherPeer(conversationId, userId),
       getMessages(conversationId),
+      getConversationState(conversationId),
     ]);
 
     setPeer(other);
+    setConversation(state);
     setMessages(rows);
     setPeerKeyMissing(false);
     markRead();
@@ -141,7 +154,7 @@ function ChatThread({
       const { publicKey, error: keyLookupError } = await getPublicKey(other.id);
 
       if (keyLookupError) {
-        setError("Couldn't reach chat encryption right now. Try reloading.");
+        setError("Couldn't connect to chat right now. Try reloading.");
       } else if (!publicKey) {
         // The conversation exists; their key is created the next time they
         // sign in, so this is a waiting state rather than an error.
@@ -150,7 +163,7 @@ function ChatThread({
         try {
           setSharedKey(await deriveSharedKey(privateKey, publicKey));
         } catch {
-          setError("Could not establish the encrypted channel with this player.");
+          setError("Could not connect this chat to the other player.");
         }
       }
     }
@@ -187,15 +200,42 @@ function ChatThread({
             if (atBottomRef.current && row.sender_id !== userId) markRead();
           },
         )
+        .on("broadcast", { event: "typing" }, (payload) => {
+          const sender = (payload.payload as { userId?: unknown } | null)?.userId;
+          if (typeof sender !== "string" || sender === userId) return;
+
+          setPeerTyping(true);
+          if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+          typingTimerRef.current = window.setTimeout(
+            () => setPeerTyping(false),
+            2600,
+          );
+        })
         .subscribe();
+
+      channelRef.current = channel;
     } catch {
       channel = null;
     }
 
     return () => {
+      channelRef.current = null;
+      if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
       if (channel) void supabase.removeChannel(channel);
     };
   }, [conversationId, channelId, markRead, userId]);
+
+  function notifyTyping() {
+    const now = Date.now();
+    if (now - lastTypingSentRef.current < 1200) return;
+    lastTypingSentRef.current = now;
+
+    void channelRef.current?.send({
+      type: "broadcast",
+      event: "typing",
+      payload: { userId },
+    });
+  }
 
   useEffect(() => {
     if (atBottomRef.current) {
@@ -258,30 +298,56 @@ function ChatThread({
     event.preventDefault();
     const text = draft.trim();
 
-    if (!text || !sharedKey || !peer || sending) return;
+    const canSendNow =
+      Boolean(sharedKey) &&
+      (conversation?.status !== "pending" || conversation.requestedBy === userId);
+
+    if (!text || !sharedKey || !peer || sending || !canSendNow) return;
 
     setSending(true);
     setError(null);
 
     try {
       const payload = await encryptMessage(sharedKey, text);
-      const sendError = await sendMessage({
+      const result = await sendMessage({
         conversationId,
         senderId: userId,
         payload,
       });
 
-      if (sendError) {
-        setError(sendError);
+      if (result.error || !result.row) {
+        setError(result.error ?? "Could not send that message.");
       } else {
+        const row = result.row;
+        setMessages((current) =>
+          current.some((item) => item.id === row.id) ? current : [...current, row],
+        );
+        setTexts((current) => ({ ...current, [row.id]: text }));
         setDraft("");
         if (composerRef.current) composerRef.current.style.height = "auto";
+        atBottomRef.current = true;
+        setShowJump(false);
       }
     } catch {
       setError("Could not encrypt that message.");
     } finally {
       setSending(false);
     }
+  }
+
+  const canSend =
+    Boolean(sharedKey) &&
+    (conversation?.status !== "pending" || conversation.requestedBy === userId);
+
+  async function answerRequest(accept: boolean) {
+    const result = await respondMessageRequest(conversationId, accept);
+    if (result) {
+      setError(result);
+      return;
+    }
+
+    if (accept) await load();
+    else router.replace("/messages");
   }
 
   const searchTerm = search.trim().toLowerCase();
@@ -311,10 +377,15 @@ function ChatThread({
           )}
         </span>
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-white">
+          <p className="flex flex-wrap items-baseline gap-x-2 truncate text-sm font-semibold text-white">
             {peer?.display_name ?? peer?.username ?? "Conversation"}
+            {peer && (
+              <span className="text-xs font-normal text-slate-500">
+                @{peer.username}
+              </span>
+            )}
           </p>
-          <p className="text-xs text-accent">End-to-end encrypted</p>
+          <p className="text-xs text-slate-500">Direct message</p>
         </div>
         <button
           type="button"
@@ -362,6 +433,42 @@ function ChatThread({
           >
             Check again
           </button>
+        </div>
+      )}
+
+      {conversation?.status === "pending" && (
+        <div className="animate-slide-up mt-3 rounded-xl border border-accent/25 bg-accent/[0.06] p-4 text-xs leading-5 text-slate-300">
+          {conversation.requestedBy === userId ? (
+            <p>
+              <span className="font-medium text-white">Message request sent.</span>{" "}
+              You can keep writing until @{peer?.username ?? "they"} accepts.
+            </p>
+          ) : (
+            <>
+              <p>
+                <span className="font-medium text-white">
+                  @{peer?.username ?? "Someone"} wants to message you.
+                </span>{" "}
+                Accept to start chatting.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => void answerRequest(true)}
+                  className="rounded-lg bg-accent px-3 py-1.5 text-[11px] font-semibold text-[#04120a] transition hover:brightness-110"
+                >
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void answerRequest(false)}
+                  className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] font-medium text-slate-300 transition hover:text-rose-300"
+                >
+                  Decline
+                </button>
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -440,6 +547,15 @@ function ChatThread({
               );
             })
           )}
+          {peerTyping && (
+            <div className="animate-fade-in flex justify-start">
+              <div className="flex items-center gap-1 rounded-2xl rounded-bl-md border border-white/[0.08] bg-white/[0.05] px-3.5 py-3 text-slate-400">
+                <span className="typing-dot" />
+                <span className="typing-dot" />
+                <span className="typing-dot" />
+              </div>
+            </div>
+          )}
           <div ref={bottomRef} />
         </div>
 
@@ -471,6 +587,7 @@ function ChatThread({
           onChange={(event) => {
             setDraft(event.target.value);
             resizeComposer();
+            notifyTyping();
           }}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey) {
@@ -480,18 +597,21 @@ function ChatThread({
           }}
           maxLength={2000}
           placeholder={
-            sharedKey
-              ? "Write a message…"
-              : peerKeyMissing
-                ? "Waiting for them to join chat…"
-                : "Chat is loading…"
+            conversation?.status === "pending" &&
+            conversation.requestedBy !== userId
+              ? "Accept the request to reply"
+              : sharedKey
+                ? "Write a message…"
+                : peerKeyMissing
+                  ? "Waiting for them to join chat…"
+                  : "Chat is loading…"
           }
-          disabled={!sharedKey || sending}
+          disabled={!canSend || sending}
           className="min-h-11 max-h-[120px] min-w-0 flex-1 resize-none rounded-xl border border-white/[0.08] bg-black/30 px-4 py-3 text-sm text-white placeholder:text-slate-600 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:opacity-50"
         />
         <button
           type="submit"
-          disabled={!sharedKey || sending || !draft.trim()}
+          disabled={!canSend || sending || !draft.trim()}
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent text-[#04120a] transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
           aria-label="Send message"
         >

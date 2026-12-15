@@ -69,6 +69,22 @@ body {
   to { background-position: -200% 0; }
 }
 
+@keyframes fv-typing {
+  0%, 60%, 100% { opacity: 0.35; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-3px); }
+}
+
+.typing-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: fv-typing 1s ease-in-out infinite;
+}
+
+.typing-dot:nth-child(2) { animation-delay: 0.15s; }
+.typing-dot:nth-child(3) { animation-delay: 0.3s; }
+
 .animate-fade-in { animation: fv-fade-in 180ms ease-out both; }
 .animate-slide-up { animation: fv-slide-up 240ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .animate-pop { animation: fv-pop 220ms cubic-bezier(0.22, 1, 0.36, 1) both; }

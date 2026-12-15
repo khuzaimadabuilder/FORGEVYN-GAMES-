@@ -33,6 +33,7 @@ type LibraryGame = {
   thumbnail_url: string | null;
   thumbnail_path: string | null;
   game_code: string;
+  hashtags: string[];
   updated_at: string;
 };
 
@@ -79,7 +80,7 @@ export function StudioLibrary() {
       const { data, error: fetchError } = await supabase
         .from("games")
         .select(
-          "id, title, status, version, storage_bytes, thumbnail_url, thumbnail_path, game_code, updated_at",
+          "id, title, status, version, storage_bytes, thumbnail_url, thumbnail_path, game_code, hashtags, updated_at",
         )
         .eq("creator_id", developerId)
         .order("updated_at", { ascending: false });
@@ -260,6 +261,7 @@ function LibraryGameCard({
   onQuotaChanged: () => void;
 }) {
   const [title, setTitle] = useState(game.title);
+  const [tags, setTags] = useState(game.hashtags.join(", "));
   const [busy, setBusy] = useState(false);
   const [compressing, setCompressing] = useState(false);
   const [selectedThumbnail, setSelectedThumbnail] =
@@ -283,6 +285,39 @@ function LibraryGameCard({
 
     if (error) onMessage(error.message, true);
     else onMessage("Title saved.");
+  }
+
+  async function saveTags() {
+    if (busy || locked) return;
+
+    const parsed = [
+      ...new Set(
+        tags
+          .split(",")
+          .map((tag) => tag.trim().replace(/^#/, "").toLowerCase())
+          .filter(Boolean),
+      ),
+    ];
+
+    if (parsed.length > 10) {
+      onMessage("Use at most 10 tags.", true);
+      return;
+    }
+
+    if (parsed.some((tag) => !/^[a-z0-9_]{1,24}$/.test(tag))) {
+      onMessage("Tags can only use letters, numbers and underscores.", true);
+      return;
+    }
+
+    setBusy(true);
+    const { error } = await supabase
+      .from("games")
+      .update({ hashtags: parsed })
+      .eq("id", game.id);
+    setBusy(false);
+
+    if (error) onMessage(error.message, true);
+    else onMessage("Tags saved.");
   }
 
   async function selectThumbnail(event: ChangeEvent<HTMLInputElement>) {
@@ -485,6 +520,27 @@ function LibraryGameCard({
         >
           <Save className="h-3.5 w-3.5" />
           Rename
+        </button>
+      </div>
+
+      <div className="mt-2 flex gap-2">
+        <input
+          type="text"
+          value={tags}
+          onChange={(event) => setTags(event.target.value)}
+          placeholder="Tags: arcade, runner, puzzle"
+          aria-label="Game tags"
+          disabled={busy || locked}
+          className="h-10 min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-black/30 px-3 text-sm text-white placeholder:text-slate-600 disabled:opacity-50"
+        />
+        <button
+          type="button"
+          onClick={() => void saveTags()}
+          disabled={busy || locked}
+          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-slate-200 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Save className="h-3.5 w-3.5" />
+          Save tags
         </button>
       </div>
 

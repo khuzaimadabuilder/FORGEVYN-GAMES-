@@ -14,6 +14,14 @@ export type ConversationSummary = {
   id: string;
   created_at: string;
   peer: ChatPeer | null;
+  status: string;
+  requestedBy: string | null;
+};
+
+export type ConversationState = {
+  id: string;
+  status: string;
+  requestedBy: string | null;
 };
 
 export type MessageRow = {
@@ -127,7 +135,7 @@ export async function listConversations(
   const [conversationsResult, participantsResult] = await Promise.all([
     supabase
       .from("conversations")
-      .select("id, created_at")
+      .select("id, created_at, status, requested_by")
       .in("id", conversationIds)
       .order("created_at", { ascending: false }),
     supabase
@@ -168,7 +176,41 @@ export async function listConversations(
     id: String(row.id),
     created_at: String(row.created_at),
     peer: peers.get(String(row.id)) ?? null,
+    status: String(row.status ?? "accepted"),
+    requestedBy:
+      typeof row.requested_by === "string" ? row.requested_by : null,
   }));
+}
+
+export async function getConversationState(
+  conversationId: string,
+): Promise<ConversationState | null> {
+  const { data, error } = await supabase
+    .from("conversations")
+    .select("id, status, requested_by")
+    .eq("id", conversationId)
+    .maybeSingle();
+
+  if (error || !data) return null;
+
+  return {
+    id: String(data.id),
+    status: String(data.status ?? "accepted"),
+    requestedBy:
+      typeof data.requested_by === "string" ? data.requested_by : null,
+  };
+}
+
+export async function respondMessageRequest(
+  conversationId: string,
+  accept: boolean,
+): Promise<string | null> {
+  const { error } = await supabase.rpc("respond_message_request", {
+    p_conversation_id: conversationId,
+    p_accept: accept,
+  });
+
+  return error?.message ?? null;
 }
 
 export async function getOtherPeer(
@@ -215,13 +257,18 @@ export async function sendMessage(input: {
   conversationId: string;
   senderId: string;
   payload: EncryptedPayload;
-}): Promise<string | null> {
-  const { error } = await supabase.from("messages").insert({
-    conversation_id: input.conversationId,
-    sender_id: input.senderId,
-    ciphertext: input.payload.ciphertext,
-    iv: input.payload.iv,
-  });
+}): Promise<{ row: MessageRow | null; error: string | null }> {
+  const { data, error } = await supabase
+    .from("messages")
+    .insert({
+      conversation_id: input.conversationId,
+      sender_id: input.senderId,
+      ciphertext: input.payload.ciphertext,
+      iv: input.payload.iv,
+    })
+    .select("id, conversation_id, sender_id, ciphertext, iv, created_at")
+    .single();
 
-  return error?.message ?? null;
+  if (error || !data) return { row: null, error: error?.message ?? "Send failed." };
+  return { row: data as MessageRow, error: null };
 }

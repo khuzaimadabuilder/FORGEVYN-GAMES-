@@ -479,17 +479,10 @@ export default function FeedPage() {
 
   return (
     <div className="relative flex flex-1 flex-col">
-      {games.length > 0 && (
-        <>
-          <div className="animate-fade-in pointer-events-none absolute left-3 top-3 z-20 rounded-full border border-white/10 bg-black/45 px-2.5 py-1 text-[11px] font-medium text-white/80 backdrop-blur">
-            {Math.min(activeIndex + 1, games.length)} / {games.length}
-          </div>
-          {activeIndex === 0 && (
-            <div className="animate-fade-in pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-white/10 bg-black/45 px-3 py-1 text-[11px] font-medium text-white/80 backdrop-blur">
-              Swipe up · ↑ ↓
-            </div>
-          )}
-        </>
+      {games.length > 0 && activeIndex === 0 && (
+        <div className="animate-fade-in pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-white/10 bg-black/45 px-3 py-1 text-[11px] font-medium text-white/80 backdrop-blur">
+          Swipe up · ↑ ↓
+        </div>
       )}
 
       {loading ? (
