@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Fragment,
   useCallback,
   useEffect,
   useRef,
@@ -22,6 +21,7 @@ import {
   MessageSquare,
   Play,
   RotateCcw,
+  Share2,
   X,
 } from "lucide-react";
 import type { User } from "@supabase/supabase-js";
@@ -427,11 +427,8 @@ export default function FeedPage() {
     const gameIndex = games.findIndex((game) => game.id === startId);
     if (gameIndex < 0) return;
 
-    // An ad card is inserted after every sixth game.
-    const renderedIndex = gameIndex + Math.floor(gameIndex / 6);
-
     requestAnimationFrame(() => {
-      element.scrollTop = renderedIndex * element.clientHeight;
+      element.scrollTop = gameIndex * element.clientHeight;
     });
   }, [games, loading]);
 
@@ -493,42 +490,32 @@ export default function FeedPage() {
           className="h-[calc(100dvh-4rem)] snap-y snap-mandatory overflow-y-auto overscroll-contain sm:h-dvh"
           aria-label="Game feed"
         >
-          {games.map((game, index) => {
+          {games.map((game) => {
             const liked = likedIds.has(game.id);
             const saved = savedIds.has(game.id);
             const likePending = Boolean(pending[`liked:${game.id}`]);
             const savePending = Boolean(pending[`saved:${game.id}`]);
-            const previousSix = games.slice(Math.max(0, index - 5), index + 1);
-            const showAd = (index + 1) % 6 === 0;
 
             return (
-              <Fragment key={game.id}>
-                <div className="flex h-full snap-start snap-always items-center justify-center px-3 py-2">
-                  <ShortsCard
-                    game={game}
-                    cardStyle={cardStyle}
-                    liked={liked}
-                    saved={saved}
-                    likeDisabled={Boolean(user) && (!reactionsReady || likePending)}
-                    saveDisabled={Boolean(user) && (!reactionsReady || savePending)}
-                    onPlay={() => setActiveGame(game)}
-                    onLike={() => toggleReaction("liked", game.id)}
-                    onSave={() => toggleReaction("saved", game.id)}
-                    onTag={openTag}
-                    onReport={() => openReport(game)}
-                    onSeen={() => markSeen(game.id)}
-                  />
-                </div>
-
-                {showAd && (
-                  <div className="flex h-full snap-start snap-always items-center justify-center px-3 py-2">
-                    <FeedAdCard
-                      gameIds={previousSix.map((item) => item.id)}
-                      cardStyle={cardStyle}
-                    />
-                  </div>
-                )}
-              </Fragment>
+              <div
+                key={game.id}
+                className="flex h-full snap-start snap-always items-center justify-center px-3 py-2"
+              >
+                <ShortsCard
+                  game={game}
+                  cardStyle={cardStyle}
+                  liked={liked}
+                  saved={saved}
+                  likeDisabled={Boolean(user) && (!reactionsReady || likePending)}
+                  saveDisabled={Boolean(user) && (!reactionsReady || savePending)}
+                  onPlay={() => setActiveGame(game)}
+                  onLike={() => toggleReaction("liked", game.id)}
+                  onSave={() => toggleReaction("saved", game.id)}
+                  onTag={openTag}
+                  onReport={() => openReport(game)}
+                  onSeen={() => markSeen(game.id)}
+                />
+              </div>
             );
           })}
         </div>
@@ -552,68 +539,6 @@ export default function FeedPage() {
           onClose={() => setReportGame(null)}
         />
       )}
-    </div>
-  );
-}
-
-function feedGroupKey(gameIds: string[]): string {
-  let hash = 0;
-
-  for (const id of gameIds) {
-    for (let index = 0; index < id.length; index += 1) {
-      hash = (hash * 31 + id.charCodeAt(index)) | 0;
-    }
-  }
-
-  return `feed-${gameIds.length}-${Math.abs(hash).toString(36)}`;
-}
-
-function FeedAdCard({
-  gameIds,
-  cardStyle,
-}: {
-  gameIds: string[];
-  cardStyle?: CSSProperties;
-}) {
-  const loggedRef = useRef(false);
-
-  useEffect(() => {
-    if (loggedRef.current || gameIds.length === 0) return;
-
-    loggedRef.current = true;
-
-    async function recordAd() {
-      await supabase.rpc("record_feed_ad_event", {
-        p_group_key: feedGroupKey(gameIds),
-        p_game_ids: gameIds,
-      });
-    }
-
-    void recordAd();
-  }, [gameIds]);
-
-  return (
-    <div
-      style={cardStyle}
-      className="relative mx-auto aspect-[9/16] w-full max-w-[440px] overflow-hidden rounded-3xl border border-accent/20 bg-gradient-to-b from-[#0b1424] via-[#0c1d17] to-[#060913] p-5 shadow-2xl"
-    >
-      <div className="flex h-full flex-col items-center justify-center gap-4 text-center">
-        <span className="rounded-full border border-accent/30 bg-accent/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-widest text-accent">
-          Ad
-        </span>
-        <div>
-          <p className="text-xl font-semibold text-white">
-            Every sixth card pays creators
-          </p>
-          <p className="mt-2 max-w-[280px] text-xs text-slate-400">
-            This feed ad is shared across the six games you just played, weighted
-            by active play time.
-          </p>
-        </div>
-        <div className="rounded-xl border border-white/10 bg-black/30 px-4 py-2 text-[11px] text-slate-500">
-          ForgeVyn · Play. Build. Earn.
-        </div>
-      </div>
     </div>
   );
 }
@@ -647,6 +572,28 @@ function ShortsCard({
 }) {
   const cardRef = useRef<HTMLElement | null>(null);
   const seenOnceRef = useRef(false);
+  const [shareNotice, setShareNotice] = useState<string | null>(null);
+
+  async function shareGame() {
+    const url = `${window.location.origin}/?start=${game.id}`;
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: game.title,
+          text: `Play ${game.title} on ForgeVyn`,
+          url,
+        });
+        return;
+      }
+
+      await navigator.clipboard.writeText(url);
+      setShareNotice("Link copied");
+      window.setTimeout(() => setShareNotice(null), 1800);
+    } catch {
+      // The user cancelled the share sheet; nothing to do.
+    }
+  }
 
   // A card counts as seen once it is mostly visible. This feeds anti-repeat
   // ordering on the next load without reordering cards under the user's finger.
@@ -701,10 +648,9 @@ function ShortsCard({
         onClick={onReport}
         aria-label={`Report ${game.title}`}
         title="Report this game"
-        className="absolute right-3 top-3 z-10 flex items-center gap-1.5 rounded-full border border-white/15 bg-black/45 px-3 py-1.5 text-[11px] font-medium text-white/90 backdrop-blur-md transition-colors hover:border-rose-400/40 hover:bg-rose-500/20 hover:text-rose-200"
+        className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/45 text-white/90 backdrop-blur-md transition-colors hover:border-rose-400/40 hover:bg-rose-500/20 hover:text-rose-200"
       >
-        <Flag className="h-3.5 w-3.5" />
-        Report
+        <Flag className="h-4 w-4" />
       </button>
 
       <button
@@ -737,6 +683,20 @@ function ShortsCard({
           disabled={saveDisabled}
           onClick={onSave}
         />
+        <button
+          type="button"
+          onClick={() => void shareGame()}
+          aria-label={`Share ${game.title}`}
+          title="Share"
+          className="flex flex-col items-center gap-1.5 transition-transform hover:scale-105"
+        >
+          <span className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-black/45 text-white backdrop-blur-md transition-colors hover:border-accent/40 hover:text-accent">
+            <Share2 className="h-5 w-5" />
+          </span>
+          <span className="text-[11px] font-semibold text-white/90 drop-shadow">
+            {shareNotice ?? "Share"}
+          </span>
+        </button>
       </div>
 
       <div className="absolute inset-x-0 bottom-0 space-y-2.5 p-5 pr-20">

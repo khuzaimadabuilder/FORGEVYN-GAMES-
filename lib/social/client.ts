@@ -119,21 +119,14 @@ export async function uploadAvatar(
   };
 }
 
-export async function getSocialState(targetId: string): Promise<SocialState> {
+export async function getSocialState(
+  targetId: string,
+): Promise<SocialState | null> {
   const { data, error } = await supabase.rpc("social_state", {
     p_target_id: targetId,
   });
 
-  if (error || !data) {
-    return {
-      clicked: false,
-      clickedYou: false,
-      clickCount: 0,
-      clickedByCount: 0,
-      blockedByMe: false,
-      blockedMe: false,
-    };
-  }
+  if (error || !data) return null;
 
   const row = Array.isArray(data) ? data[0] : data;
   return {
@@ -177,6 +170,68 @@ export async function blockUser(targetId: string): Promise<string | null> {
 export async function unblockUser(targetId: string): Promise<string | null> {
   const { error } = await supabase.rpc("unblock_user", { p_target_id: targetId });
   return error?.message ?? null;
+}
+
+export type ProfileSummary = {
+  id: string;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
+};
+
+export type ClickConnections = {
+  clicked: ProfileSummary[];
+  clicking: ProfileSummary[];
+};
+
+function toSummary(row: Record<string, unknown>): ProfileSummary {
+  return {
+    id: String(row.id),
+    username: String(row.username),
+    display_name:
+      typeof row.display_name === "string" ? row.display_name : null,
+    avatar_url: typeof row.avatar_url === "string" ? row.avatar_url : null,
+  };
+}
+
+/** Who this user clicked (outgoing) and who clicked them (incoming). */
+export async function getClickConnections(
+  userId: string,
+): Promise<ClickConnections | null> {
+  const [outgoing, incoming] = await Promise.all([
+    supabase.from("user_clicks").select("target_id").eq("follower_id", userId),
+    supabase.from("user_clicks").select("follower_id").eq("target_id", userId),
+  ]);
+
+  // Null means "couldn't load" so the UI keeps the last known good counts.
+  if (outgoing.error || incoming.error) return null;
+
+  const clickedIds = (outgoing.data ?? []).map((row) => row.target_id as string);
+  const clickingIds = (incoming.data ?? []).map(
+    (row) => row.follower_id as string,
+  );
+  const allIds = [...new Set([...clickedIds, ...clickingIds])];
+
+  if (allIds.length === 0) return { clicked: [], clicking: [] };
+
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("id, username, display_name, avatar_url")
+    .in("id", allIds);
+
+  if (error) return null;
+
+  const byId = new Map(
+    (data ?? []).map((row) => [
+      row.id as string,
+      toSummary(row as Record<string, unknown>),
+    ]),
+  );
+
+  return {
+    clicked: clickedIds.flatMap((id) => byId.get(id) ?? []),
+    clicking: clickingIds.flatMap((id) => byId.get(id) ?? []),
+  };
 }
 
 export type BlockedProfile = {

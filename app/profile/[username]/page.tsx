@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
 import { ClickButton } from "@/components/click-button";
+import { ClickStats } from "@/components/click-stats";
 import { supabase } from "@/lib/supabase/client";
 import { getPublicKey, createConversation } from "@/lib/chat/client";
 import {
@@ -49,6 +50,7 @@ function PublicProfileContent() {
   const [notFound, setNotFound] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [statsVersion, setStatsVersion] = useState(0);
 
   const username = params?.username ?? "";
 
@@ -72,7 +74,7 @@ function PublicProfileContent() {
         .maybeSingle(),
     ]);
 
-    setSocial(socialState);
+    if (socialState) setSocial(socialState);
     setIsDeveloper(Boolean(developerResult.data));
   }, [username]);
 
@@ -134,6 +136,7 @@ function PublicProfileContent() {
       setError(result);
     } else {
       await load();
+      setStatsVersion((value) => value + 1);
     }
 
     setBusy(false);
@@ -208,6 +211,7 @@ function PublicProfileContent() {
                   key={`${profile.id}-${social?.blockedByMe ?? false}`}
                   targetId={profile.id}
                   showCounts={false}
+                  onChange={() => setStatsVersion((value) => value + 1)}
                 />
                 {social?.clicked &&
                   social.clickedYou &&
@@ -273,19 +277,12 @@ function PublicProfileContent() {
             <p className="mt-4 text-sm text-slate-500">No bio yet.</p>
           )}
 
-          <div className="mt-5 flex flex-wrap gap-3 text-xs text-slate-500">
-            <span>
-              <strong className="font-semibold text-slate-200">
-                {social?.clickCount ?? 0}
-              </strong>{" "}
-              clicked
-            </span>
-            <span>
-              <strong className="font-semibold text-slate-200">
-                {social?.clickedByCount ?? 0}
-              </strong>{" "}
-              clicking back
-            </span>
+          <div className="mt-5">
+            <ClickStats
+              key={`${profile.id}-${statsVersion}`}
+              userId={profile.id}
+              incomingLabel="Clicked by"
+            />
           </div>
 
           {error && (
@@ -301,6 +298,91 @@ function PublicProfileContent() {
           Sign in to click and message players.
         </p>
       )}
+
+      <ProfileGames creatorId={profile.id} />
     </div>
+  );
+}
+
+function ProfileGames({ creatorId }: { creatorId: string }) {
+  const [games, setGames] = useState<
+    Array<{ id: string; title: string; thumbnail_url: string | null }>
+  >([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    queueMicrotask(async () => {
+      const { data } = await supabase
+        .from("games")
+        .select("id, title, thumbnail_url")
+        .eq("creator_id", creatorId)
+        .eq("status", "published")
+        .order("created_at", { ascending: false })
+        .limit(60);
+
+      if (!cancelled) {
+        setGames(
+          (data ?? []) as Array<{
+            id: string;
+            title: string;
+            thumbnail_url: string | null;
+          }>,
+        );
+        setLoading(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [creatorId]);
+
+  if (loading) {
+    return (
+      <div className="mt-6 flex justify-center py-8">
+        <Loader className="h-5 w-5 animate-spin text-accent" />
+      </div>
+    );
+  }
+
+  if (games.length === 0) return null;
+
+  return (
+    <section className="mt-8">
+      <h2 className="text-sm font-semibold uppercase tracking-[0.14em] text-slate-500">
+        Posted games
+      </h2>
+      <ul className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+        {games.map((game) => (
+          <li key={game.id}>
+            <Link
+              href={`/?start=${game.id}`}
+              className="group block overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.03] transition-colors hover:border-accent/30"
+            >
+              <span className="relative block aspect-[9/16] overflow-hidden bg-[#0b1424]">
+                {game.thumbnail_url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={game.thumbnail_url}
+                    alt=""
+                    loading="lazy"
+                    className="h-full w-full object-cover transition-transform group-hover:scale-[1.02]"
+                  />
+                ) : (
+                  <span className="absolute inset-0 flex items-center justify-center text-slate-600">
+                    <UserRound className="h-8 w-8" />
+                  </span>
+                )}
+              </span>
+              <span className="block truncate px-3 py-2 text-sm font-medium text-white">
+                {game.title}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

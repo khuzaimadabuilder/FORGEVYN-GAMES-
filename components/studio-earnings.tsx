@@ -229,9 +229,9 @@ export function StudioEarnings() {
               required={REQUIRED_PLAYS}
             />
             <Requirement
-              label="Active seconds"
-              value={totalSeconds}
-              required={REQUIRED_SECONDS}
+              label="Active minutes"
+              value={Math.floor(totalSeconds / 60)}
+              required={REQUIRED_SECONDS / 60}
             />
           </div>
           <button

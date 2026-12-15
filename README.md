@@ -79,7 +79,7 @@ ForgeVyn exposes a stateless JSON-RPC 2.0 MCP endpoint at:
 https://forgevyn.com/api/mcp
 ```
 
-Developers generate personal tokens from **Studio → Dev settings → Remote MCP access** (or `/developer/settings`). Only a SHA-256 hash of each token is stored in `public.mcp_tokens`.
+Developers generate personal tokens from **Studio → Dev Settings → Remote MCP access**. Only a SHA-256 hash of each token is stored in `public.mcp_tokens`.
 
 The endpoint accepts:
 

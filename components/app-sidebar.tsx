@@ -27,7 +27,7 @@ type NavItem = {
 
 export function AppSidebar() {
   const pathname = usePathname();
-  const { user, developer, openAuthModal } = useAuth();
+  const { user, openAuthModal } = useAuth();
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [isModerator, setIsModerator] = useState(false);
   const [unread, setUnread] = useState(0);
@@ -75,7 +75,7 @@ export function AppSidebar() {
     };
   }, [user, pathname]);
 
-  const items: NavItem[] = [
+  const primaryItems: NavItem[] = [
     {
       href: "/",
       label: "Feed",
@@ -101,17 +101,13 @@ export function AppSidebar() {
       badge: unread,
       match: (path) => path.startsWith("/notifications"),
     },
-    ...(developer
-      ? [
-          {
-            href: "/studio",
-            label: "Studio",
-            icon: <Wrench className="h-5 w-5" />,
-            match: (path: string) =>
-              path.startsWith("/studio") || path.startsWith("/developer"),
-          },
-        ]
-      : []),
+    {
+      href: "/studio",
+      label: "Studio",
+      icon: <Wrench className="h-5 w-5" />,
+      match: (path) =>
+        path.startsWith("/studio") || path.startsWith("/developer"),
+    },
     ...(isModerator
       ? [
           {
@@ -122,6 +118,9 @@ export function AppSidebar() {
           },
         ]
       : []),
+  ];
+
+  const accountItems: NavItem[] = [
     {
       href: "/profile",
       label: "Profile",
@@ -144,6 +143,8 @@ export function AppSidebar() {
       match: (path) => path.startsWith("/settings"),
     },
   ];
+
+  const items = [...primaryItems, ...accountItems];
 
   function itemClass(active: boolean): string {
     return `group relative flex h-11 w-11 items-center justify-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${
@@ -188,7 +189,7 @@ export function AppSidebar() {
         </Link>
 
         <nav className="flex flex-1 flex-col items-center gap-1.5">
-          {items.map((item) => {
+          {primaryItems.map((item) => {
             const active = item.match(pathname);
             return (
               <Link
@@ -207,6 +208,27 @@ export function AppSidebar() {
             );
           })}
         </nav>
+
+        <div className="flex flex-col items-center gap-1.5 border-t border-white/[0.06] pt-3">
+          {accountItems.map((item) => {
+            const active = item.match(pathname);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-label={item.label}
+                title={item.label}
+                aria-current={active ? "page" : undefined}
+                className={itemClass(active)}
+              >
+                {renderIcon(item)}
+                <span className="pointer-events-none absolute left-full z-50 ml-2 whitespace-nowrap rounded-lg border border-white/10 bg-[#0b1220] px-2.5 py-1 text-xs font-medium text-white opacity-0 shadow-xl transition-opacity group-hover:opacity-100">
+                  {item.label}
+                </span>
+              </Link>
+            );
+          })}
+        </div>
 
         {!user && (
           <button

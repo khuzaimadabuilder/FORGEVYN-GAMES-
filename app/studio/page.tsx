@@ -1,16 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
-import { Gamepad2, Loader, Settings, Sparkles } from "lucide-react";
+import { Gamepad2, Loader, Sparkles } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
 import { DeveloperRequiredCard } from "@/components/developer-required-card";
+import { DeveloperSettingsPanel } from "@/components/developer-settings-panel";
 import { StudioLibrary } from "@/components/studio-library";
 import { StudioEarnings } from "@/components/studio-earnings";
 import { StudioRules } from "@/components/studio-rules";
 import { StarterGallery } from "@/components/starter-gallery";
 
-type StudioTab = "rules" | "starters" | "library" | "earnings";
+type StudioTab = "rules" | "starters" | "library" | "earnings" | "dev";
 
 const TIER_LABELS: Record<string, string> = {
   free: "Free",
@@ -28,7 +28,7 @@ export default function StudioPage() {
     openAuthModal,
   } = useAuth();
 
-  const [tab, setTab] = useState<StudioTab>("rules");
+  const [tab, setTab] = useState<StudioTab>("library");
 
   if (authLoading || (user && developerLoading)) {
     return (
@@ -63,10 +63,11 @@ export default function StudioPage() {
   const tierLabel = TIER_LABELS[developer.tier] ?? developer.tier;
 
   const tabs: Array<{ value: StudioTab; label: string }> = [
-    { value: "rules", label: "Rules" },
-    { value: "starters", label: "Starters" },
     { value: "library", label: "Game Library" },
     { value: "earnings", label: "Earnings" },
+    { value: "dev", label: "Dev Settings" },
+    { value: "starters", label: "Starters" },
+    { value: "rules", label: "Rules" },
   ];
 
   return (
@@ -78,8 +79,8 @@ export default function StudioPage() {
               Studio
             </h1>
             <p className="mt-1 text-sm text-slate-400">
-              Read the rules, manage your games, and track earnings. Games are
-              deployed through MCP.
+              Manage your games, track earnings and configure your developer
+              account. Games are deployed through MCP.
             </p>
           </div>
 
@@ -94,13 +95,6 @@ export default function StudioPage() {
             <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-slate-300">
               {tierLabel} tier
             </span>
-            <Link
-              href="/developer/settings"
-              className="flex h-8 items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-3 font-medium text-slate-300 transition-colors hover:text-white"
-            >
-              <Settings className="h-3.5 w-3.5" />
-              Dev settings
-            </Link>
           </div>
         </div>
 
@@ -128,6 +122,8 @@ export default function StudioPage() {
           <StudioLibrary />
         ) : tab === "earnings" ? (
           <StudioEarnings />
+        ) : tab === "dev" ? (
+          <DeveloperSettingsPanel developer={developer} />
         ) : (
           <StudioRules />
         )}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, UserPlus } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
 import { getSocialState, toggleClick, type SocialState } from "@/lib/social/client";
@@ -30,13 +30,21 @@ export function ClickButton({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Parents often pass an inline callback. Keep it in a ref so the refresh
+  // effect below only depends on the target id and cannot re-run forever.
+  const onChangeRef = useRef(onChange);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
   const refresh = useCallback(async () => {
     // Counts are public; signed-out visitors still see them. Only the
     // click action itself requires sign-in.
     const next = await getSocialState(targetId);
+    if (!next) return;
     setState(next);
-    onChange?.(next);
-  }, [targetId, onChange]);
+    onChangeRef.current?.(next);
+  }, [targetId]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -116,7 +124,7 @@ export function ClickButton({
               : "mt-1.5 block text-xs text-slate-500"
           }
         >
-          {state.clickCount} clicked · {state.clickedByCount} clicking back
+          {state.clickCount} clicked · {state.clickedByCount} clicked by
         </span>
       )}
 
