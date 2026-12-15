@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Fragment,
   useCallback,
   useEffect,
   Suspense,
@@ -11,7 +12,15 @@ import {
 } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, Loader, MessageCircle, Send, UserRound } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowLeft,
+  Loader,
+  MessageCircle,
+  Search,
+  Send,
+  UserRound,
+} from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
 import { supabase } from "@/lib/supabase/client";
 import { useChatIdentity } from "@/lib/chat/use-chat-identity";
@@ -98,7 +107,19 @@ function ChatThread({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
+  const [search, setSearch] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [showJump, setShowJump] = useState(false);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const atBottomRef = useRef(true);
+
+  const markRead = useCallback(() => {
+    void supabase.rpc("mark_conversation_read", {
+      p_conversation_id: conversationId,
+    });
+  }, [conversationId]);
 
   const load = useCallback(async () => {
     if (!privateKey) return;
@@ -114,6 +135,7 @@ function ChatThread({
     setPeer(other);
     setMessages(rows);
     setPeerKeyMissing(false);
+    markRead();
 
     if (other) {
       const { publicKey, error: keyLookupError } = await getPublicKey(other.id);
@@ -134,7 +156,7 @@ function ChatThread({
     }
 
     setLoading(false);
-  }, [conversationId, userId, privateKey]);
+  }, [conversationId, userId, privateKey, markRead]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -162,6 +184,7 @@ function ChatThread({
             setMessages((current) =>
               current.some((item) => item.id === row.id) ? current : [...current, row],
             );
+            if (atBottomRef.current && row.sender_id !== userId) markRead();
           },
         )
         .subscribe();
@@ -172,11 +195,30 @@ function ChatThread({
     return () => {
       if (channel) void supabase.removeChannel(channel);
     };
-  }, [conversationId, channelId]);
+  }, [conversationId, channelId, markRead, userId]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: "end" });
+    if (atBottomRef.current) {
+      bottomRef.current?.scrollIntoView({ block: "end" });
+    }
   }, [messages.length]);
+
+  function handleListScroll() {
+    const element = listRef.current;
+    if (!element) return;
+
+    const distance =
+      element.scrollHeight - element.scrollTop - element.clientHeight;
+    atBottomRef.current = distance < 80;
+    setShowJump(distance > 240);
+  }
+
+  function resizeComposer() {
+    const element = composerRef.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${Math.min(element.scrollHeight, 120)}px`;
+  }
 
   // Decryption is async, so resolve texts into state as messages/key arrive.
   const [texts, setTexts] = useState<Record<string, string>>({});
@@ -233,6 +275,7 @@ function ChatThread({
         setError(sendError);
       } else {
         setDraft("");
+        if (composerRef.current) composerRef.current.style.height = "auto";
       }
     } catch {
       setError("Could not encrypt that message.");
@@ -241,8 +284,15 @@ function ChatThread({
     }
   }
 
+  const searchTerm = search.trim().toLowerCase();
+  const visibleMessages = searchTerm
+    ? messages.filter((message) =>
+        (texts[message.id] ?? "").toLowerCase().includes(searchTerm),
+      )
+    : messages;
+
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col px-4 pb-4 pt-8 sm:px-6">
+    <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col px-4 pb-4 pt-6 sm:px-6">
       <Link
         href="/messages"
         className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 transition-colors hover:text-accent"
@@ -266,7 +316,30 @@ function ChatThread({
           </p>
           <p className="text-xs text-accent">End-to-end encrypted</p>
         </div>
+        <button
+          type="button"
+          onClick={() => setSearchOpen((value) => !value)}
+          aria-label="Search in this chat"
+          aria-expanded={searchOpen}
+          className="ml-auto rounded-lg p-2 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+        >
+          <Search className="h-4 w-4" />
+        </button>
       </div>
+
+      {searchOpen && (
+        <div className="animate-fade-in relative mt-3">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+          <input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search in this chat"
+            aria-label="Search in this chat"
+            autoFocus
+            className="h-10 w-full rounded-xl border border-white/[0.08] bg-white/[0.04] pl-9 pr-3 text-sm text-white placeholder:text-slate-500 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30"
+          />
+        </div>
+      )}
 
       {(error || keyError) && (
         <p className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
@@ -292,63 +365,134 @@ function ChatThread({
         </div>
       )}
 
-      <div className="min-h-[40dvh] flex-1 space-y-2 overflow-y-auto py-5">
-        {keyLoading || loading ? (
-          <div className="flex justify-center py-10">
-            <Loader className="h-5 w-5 animate-spin text-accent" />
-          </div>
-        ) : !privateKey ? (
-          <div className="py-12 text-center">
-            <MessageCircle className="mx-auto h-8 w-8 text-slate-600" />
-            <p className="mt-3 text-sm text-white">Chat is unavailable right now</p>
-            <p className="mt-1 text-xs text-slate-500">
-              Reload the page to reconnect.
-            </p>
-          </div>
-        ) : messages.length === 0 ? (
-          <div className="py-12 text-center">
-            <MessageCircle className="mx-auto h-8 w-8 text-slate-600" />
-            <p className="mt-3 text-sm text-white">No messages yet</p>
-            <p className="mt-1 text-xs text-slate-500">
-              {peerKeyMissing
-                ? "This chat unlocks automatically once they open ForgeVyn."
-                : `Say hi — only you and ${peer?.display_name ?? "them"} can read this.`}
-            </p>
-          </div>
-        ) : (
-          messages.map((message) => (
-            <div
-              key={message.id}
-              className={`flex ${message.sender_id === userId ? "justify-end" : "justify-start"}`}
-            >
-              <div
-                className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm ${
-                  message.sender_id === userId
-                    ? "rounded-br-md bg-accent text-[#04120a]"
-                    : "rounded-bl-md border border-white/[0.08] bg-white/[0.05] text-slate-100"
-                }`}
-              >
-                {texts[message.id] ?? "Decrypting…"}
-              </div>
+      <div className="relative mt-2 min-h-0 flex-1">
+        <div
+          ref={listRef}
+          onScroll={handleListScroll}
+          className="h-full space-y-2 overflow-y-auto py-4"
+        >
+          {keyLoading || loading ? (
+            <div className="space-y-3 py-4">
+              {Array.from({ length: 4 }, (_, index) => (
+                <div
+                  key={index}
+                  className={`skeleton-shimmer h-9 rounded-2xl ${
+                    index % 2 === 0 ? "ml-auto w-2/3" : "w-1/2"
+                  }`}
+                />
+              ))}
             </div>
-          ))
+          ) : !privateKey ? (
+            <div className="py-12 text-center">
+              <MessageCircle className="mx-auto h-8 w-8 text-slate-600" />
+              <p className="mt-3 text-sm text-white">Chat is unavailable right now</p>
+              <p className="mt-1 text-xs text-slate-500">
+                Reload the page to reconnect.
+              </p>
+            </div>
+          ) : messages.length === 0 ? (
+            <div className="py-12 text-center">
+              <MessageCircle className="mx-auto h-8 w-8 text-slate-600" />
+              <p className="mt-3 text-sm text-white">No messages yet</p>
+              <p className="mt-1 text-xs text-slate-500">
+                {peerKeyMissing
+                  ? "This chat unlocks automatically once they open ForgeVyn."
+                  : `Say hi — only you and ${peer?.display_name ?? "them"} can read this.`}
+              </p>
+            </div>
+          ) : visibleMessages.length === 0 ? (
+            <div className="py-12 text-center text-sm text-slate-500">
+              No messages match “{search}”.
+            </div>
+          ) : (
+            visibleMessages.map((message, index) => {
+              const previous = visibleMessages[index - 1];
+              const showDay =
+                !previous ||
+                new Date(previous.created_at).toDateString() !==
+                  new Date(message.created_at).toDateString();
+
+              return (
+                <Fragment key={message.id}>
+                  {showDay && (
+                    <div className="py-2 text-center text-[10px] font-medium uppercase tracking-wide text-slate-500">
+                      {dayLabel(message.created_at)}
+                    </div>
+                  )}
+                  <div
+                    className={`animate-fade-in flex ${
+                      message.sender_id === userId
+                        ? "justify-end"
+                        : "justify-start"
+                    }`}
+                  >
+                    <div
+                      className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm ${
+                        message.sender_id === userId
+                          ? "rounded-br-md bg-accent text-[#04120a]"
+                          : "rounded-bl-md border border-white/[0.08] bg-white/[0.05] text-slate-100"
+                      }`}
+                    >
+                      {texts[message.id] ?? "Decrypting…"}
+                    </div>
+                  </div>
+                </Fragment>
+              );
+            })
+          )}
+          <div ref={bottomRef} />
+        </div>
+
+        {showJump && (
+          <button
+            type="button"
+            onClick={() => {
+              listRef.current?.scrollTo({
+                top: listRef.current.scrollHeight,
+                behavior: "smooth",
+              });
+            }}
+            aria-label="Jump to latest messages"
+            className="animate-pop absolute bottom-3 right-3 flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-[#0b1220]/95 text-white shadow-xl backdrop-blur transition-colors hover:text-accent"
+          >
+            <ArrowDown className="h-4 w-4" />
+          </button>
         )}
-        <div ref={bottomRef} />
       </div>
 
-      <form onSubmit={handleSubmit} className="flex items-center gap-2 border-t border-white/[0.06] pt-3">
-        <input
+      <form
+        onSubmit={handleSubmit}
+        className="flex items-end gap-2 border-t border-white/[0.06] pt-3"
+      >
+        <textarea
+          ref={composerRef}
+          rows={1}
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value);
+            resizeComposer();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey) {
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }
+          }}
           maxLength={2000}
-          placeholder={sharedKey ? "Write a message…" : "Unlock chat first"}
+          placeholder={
+            sharedKey
+              ? "Write a message…"
+              : peerKeyMissing
+                ? "Waiting for them to join chat…"
+                : "Chat is loading…"
+          }
           disabled={!sharedKey || sending}
-          className="h-11 min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-black/30 px-4 text-sm text-white placeholder:text-slate-600 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:opacity-50"
+          className="min-h-11 max-h-[120px] min-w-0 flex-1 resize-none rounded-xl border border-white/[0.08] bg-black/30 px-4 py-3 text-sm text-white placeholder:text-slate-600 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:opacity-50"
         />
         <button
           type="submit"
           disabled={!sharedKey || sending || !draft.trim()}
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent text-[#04120a] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent text-[#04120a] transition hover:brightness-110 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40"
           aria-label="Send message"
         >
           <Send className="h-4 w-4" />
@@ -356,4 +500,22 @@ function ChatThread({
       </form>
     </div>
   );
+}
+
+function dayLabel(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+
+  if (date.toDateString() === today.toDateString()) return "Today";
+  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    year: date.getFullYear() === today.getFullYear() ? undefined : "numeric",
+  }).format(date);
 }

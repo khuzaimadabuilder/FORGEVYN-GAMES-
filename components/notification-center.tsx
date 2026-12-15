@@ -55,6 +55,24 @@ function formatDate(value: string): string {
   }).format(date);
 }
 
+function dayLabel(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Earlier";
+
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(today.getDate() - 1);
+
+  if (date.toDateString() === today.toDateString()) return "Today";
+  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    year: date.getFullYear() === today.getFullYear() ? undefined : "numeric",
+  }).format(date);
+}
+
 export function NotificationCenter({
   variant = "popover",
 }: {
@@ -67,6 +85,9 @@ export function NotificationCenter({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<
+    "all" | "unread" | "moderation" | "social"
+  >("all");
   const panelRef = useRef<HTMLDivElement | null>(null);
   // The header bell and the full inbox page can both be mounted at once.
   // Supabase pools channels by topic, so a shared topic would make the second
@@ -205,6 +226,21 @@ export function NotificationCenter({
   }
 
   if (variant === "page") {
+    const filtered = notifications.filter((item) => {
+      if (filter === "unread") return !item.read_at;
+      if (filter === "moderation") return item.type.startsWith("moderation");
+      if (filter === "social") return !item.type.startsWith("moderation");
+      return true;
+    });
+
+    const groups: Array<{ label: string; items: NotificationRow[] }> = [];
+    for (const item of filtered) {
+      const label = dayLabel(item.created_at);
+      const last = groups[groups.length - 1];
+      if (last?.label === label) last.items.push(item);
+      else groups.push({ label, items: [item] });
+    }
+
     return (
       <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.03]">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-4">
@@ -225,6 +261,31 @@ export function NotificationCenter({
           </button>
         </div>
 
+        <div className="flex gap-1 overflow-x-auto border-b border-white/[0.06] px-3 py-2">
+          {(
+            [
+              { value: "all", label: "All" },
+              { value: "unread", label: "Unread" },
+              { value: "moderation", label: "Moderation" },
+              { value: "social", label: "Social" },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.value}
+              type="button"
+              onClick={() => setFilter(item.value)}
+              aria-pressed={filter === item.value}
+              className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition-colors ${
+                filter === item.value
+                  ? "bg-accent/15 text-accent"
+                  : "text-slate-400 hover:text-white"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
         {error && (
           <p className="border-b border-rose-500/20 bg-rose-500/10 px-5 py-3 text-xs text-rose-300">
             {error}
@@ -232,8 +293,16 @@ export function NotificationCenter({
         )}
 
         {loading ? (
-          <div className="flex justify-center py-16">
-            <Loader className="h-6 w-6 animate-spin text-accent" />
+          <div className="space-y-3 p-5">
+            {Array.from({ length: 4 }, (_, index) => (
+              <div key={index} className="flex items-center gap-3">
+                <div className="skeleton-shimmer h-9 w-9 rounded-lg" />
+                <div className="flex-1 space-y-2">
+                  <div className="skeleton-shimmer h-3 w-40 rounded" />
+                  <div className="skeleton-shimmer h-3 w-64 rounded" />
+                </div>
+              </div>
+            ))}
           </div>
         ) : notifications.length === 0 ? (
           <div className="px-6 py-16 text-center">
@@ -245,51 +314,83 @@ export function NotificationCenter({
               Warnings, likes and comments will appear here.
             </p>
           </div>
+        ) : filtered.length === 0 ? (
+          <div className="px-6 py-16 text-center text-sm text-slate-500">
+            Nothing in this filter.
+          </div>
         ) : (
-          <ul className="divide-y divide-white/[0.06]">
-            {notifications.map((item) => (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!item.read_at) void markRead(item.id);
-                  }}
-                  className={`flex w-full items-start gap-3 px-5 py-4 text-left transition hover:bg-white/[0.04] ${
-                    item.read_at ? "opacity-60" : ""
-                  }`}
-                >
-                  <span
-                    className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
-                      item.type === "moderation_warning"
-                        ? "border-amber-400/30 bg-amber-400/10 text-amber-300"
-                        : "border-accent/30 bg-accent/10 text-accent"
-                    }`}
-                  >
-                    {iconForType(item.type)}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-semibold text-white">
-                        {item.title}
-                      </span>
-                      <span className="shrink-0 text-[11px] text-slate-500">
-                        {formatDate(item.created_at)}
-                      </span>
-                    </span>
-                    <span className="mt-1.5 block whitespace-pre-wrap break-words text-xs text-slate-400">
-                      {item.body}
-                    </span>
-                    {!item.read_at && (
-                      <span className="mt-2 inline-flex items-center gap-1 text-[10px] font-medium text-accent">
-                        <Check className="h-3 w-3" />
-                        Unread
-                      </span>
-                    )}
-                  </span>
-                </button>
-              </li>
+          <div>
+            {groups.map((group) => (
+              <section key={group.label}>
+                <h3 className="bg-black/20 px-5 py-2 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  {group.label}
+                </h3>
+                <ul className="divide-y divide-white/[0.06]">
+                  {group.items.map((item) => {
+                    const gameId =
+                      typeof item.data?.gameId === "string"
+                        ? item.data.gameId
+                        : null;
+
+                    return (
+                      <li
+                        key={item.id}
+                        className={`flex items-start gap-3 px-5 py-4 transition hover:bg-white/[0.04] ${
+                          item.read_at ? "opacity-60" : ""
+                        }`}
+                      >
+                        <span
+                          className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                            item.type.startsWith("moderation")
+                              ? "border-amber-400/30 bg-amber-400/10 text-amber-300"
+                              : "border-accent/30 bg-accent/10 text-accent"
+                          }`}
+                        >
+                          {iconForType(item.type)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!item.read_at) void markRead(item.id);
+                          }}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <span className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-white">
+                              {item.title}
+                            </span>
+                            <span className="shrink-0 text-[11px] text-slate-500">
+                              {formatDate(item.created_at)}
+                            </span>
+                          </span>
+                          <span className="mt-1.5 block whitespace-pre-wrap break-words text-xs text-slate-400">
+                            {item.body}
+                          </span>
+                          {!item.read_at && (
+                            <span className="mt-2 inline-flex items-center gap-1 text-[10px] font-medium text-accent">
+                              <Check className="h-3 w-3" />
+                              Unread
+                            </span>
+                          )}
+                        </button>
+                        {gameId && (
+                          <Link
+                            href={`/?start=${gameId}`}
+                            onClick={() => {
+                              if (!item.read_at) void markRead(item.id);
+                            }}
+                            className="shrink-0 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:text-accent"
+                          >
+                            View
+                          </Link>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
             ))}
-          </ul>
+          </div>
         )}
       </div>
     );

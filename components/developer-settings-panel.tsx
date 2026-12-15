@@ -102,7 +102,12 @@ export function DeveloperSettingsPanel({
 
   return (
     <div className="mt-8 space-y-6">
-      <div className="grid gap-4 sm:grid-cols-3">
+      <section>
+        <h2 className="text-sm font-semibold text-white">Storage & quota</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Your developer account, plan and 5 GB storage limit.
+        </p>
+        <div className="mt-3 grid gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4">
           <p className="text-xs text-slate-400">Developer</p>
           <p className="mt-1 truncate text-lg font-semibold text-white">
@@ -129,7 +134,8 @@ export function DeveloperSettingsPanel({
             {formatStorage(Math.max(limit - used, 0))} remaining
           </p>
         </div>
-      </div>
+        </div>
+      </section>
 
       <form
         onSubmit={handleSubmit}
@@ -208,7 +214,13 @@ export function DeveloperSettingsPanel({
         </button>
       </form>
 
-      <McpTokenManager developerId={developer.id} />
+      <section>
+        <h2 className="text-sm font-semibold text-white">MCP access</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Personal tokens for connecting AI clients to ForgeVyn.
+        </p>
+        <McpTokenManager developerId={developer.id} />
+      </section>
 
       <p className="flex items-center gap-1.5 text-[11px] text-slate-500">
         <Sparkles className="h-3 w-3 text-accent" />

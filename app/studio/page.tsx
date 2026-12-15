@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Gamepad2, Loader, Sparkles } from "lucide-react";
+import { BookOpen, ChevronDown, Gamepad2, Loader, Sparkles } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
 import { DeveloperRequiredCard } from "@/components/developer-required-card";
 import { DeveloperSettingsPanel } from "@/components/developer-settings-panel";
@@ -29,6 +29,7 @@ export default function StudioPage() {
   } = useAuth();
 
   const [tab, setTab] = useState<StudioTab>("library");
+  const [resourcesOpen, setResourcesOpen] = useState(false);
 
   if (authLoading || (user && developerLoading)) {
     return (
@@ -66,9 +67,12 @@ export default function StudioPage() {
     { value: "library", label: "Game Library" },
     { value: "earnings", label: "Earnings" },
     { value: "dev", label: "Dev Settings" },
+  ];
+  const resourceTabs: Array<{ value: StudioTab; label: string }> = [
     { value: "starters", label: "Starters" },
     { value: "rules", label: "Rules" },
   ];
+  const resourcesActive = tab === "starters" || tab === "rules";
 
   return (
     <PageShell>
@@ -98,14 +102,14 @@ export default function StudioPage() {
           </div>
         </div>
 
-        <div className="mb-6 flex flex-wrap gap-2">
+        <div className="mb-6 flex flex-wrap items-center gap-2">
           {tabs.map((item) => (
             <button
               key={item.value}
               type="button"
               onClick={() => setTab(item.value)}
               aria-pressed={tab === item.value}
-              className={`rounded-xl border px-4 py-2 text-sm font-medium transition-colors ${
+              className={`rounded-xl border px-4 py-2 text-sm font-medium transition-all active:scale-95 ${
                 tab === item.value
                   ? "border-accent/50 bg-accent/10 text-accent"
                   : "border-white/[0.08] bg-white/[0.03] text-slate-300 hover:text-white"
@@ -114,6 +118,54 @@ export default function StudioPage() {
               {item.label}
             </button>
           ))}
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setResourcesOpen((value) => !value)}
+              aria-expanded={resourcesOpen}
+              className={`flex items-center gap-1.5 rounded-xl border px-4 py-2 text-sm font-medium transition-all active:scale-95 ${
+                resourcesActive
+                  ? "border-accent/50 bg-accent/10 text-accent"
+                  : "border-white/[0.08] bg-white/[0.03] text-slate-300 hover:text-white"
+              }`}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              Resources
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform ${resourcesOpen ? "rotate-180" : ""}`}
+              />
+            </button>
+
+            {resourcesOpen && (
+              <>
+                <button
+                  type="button"
+                  aria-hidden="true"
+                  tabIndex={-1}
+                  onClick={() => setResourcesOpen(false)}
+                  className="fixed inset-0 z-10 cursor-default"
+                />
+                <div className="animate-pop absolute left-0 top-11 z-20 w-40 overflow-hidden rounded-xl border border-white/10 bg-[#0b1220] shadow-2xl">
+                  {resourceTabs.map((item) => (
+                    <button
+                      key={item.value}
+                      type="button"
+                      onClick={() => {
+                        setTab(item.value);
+                        setResourcesOpen(false);
+                      }}
+                      className={`block w-full px-3 py-2.5 text-left text-sm transition-colors hover:bg-white/5 ${
+                        tab === item.value ? "text-accent" : "text-slate-200"
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
         </div>
 
         {tab === "starters" ? (

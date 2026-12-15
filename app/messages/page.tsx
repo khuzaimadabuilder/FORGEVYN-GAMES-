@@ -2,9 +2,80 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Loader, MessageCircle, UserRound } from "lucide-react";
+import {
+  ArrowLeft,
+  Loader,
+  Lock,
+  MessageCircle,
+  Search,
+  UserRound,
+} from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
-import { listConversations, type ConversationSummary } from "@/lib/chat/client";
+import { supabase } from "@/lib/supabase/client";
+import {
+  listConversations,
+  type ConversationSummary,
+} from "@/lib/chat/client";
+
+type InboxRow = {
+  id: string;
+  peerId: string | null;
+  username: string;
+  displayName: string | null;
+  avatarUrl: string | null;
+  lastMessageAt: string | null;
+  unread: number;
+  createdAt: string;
+};
+
+function formatWhen(value: string | null): string {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+
+  const diff = Date.now() - date.getTime();
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d`;
+
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+  }).format(date);
+}
+
+function fromSummary(row: Record<string, unknown>): InboxRow {
+  return {
+    id: String(row.conversation_id),
+    peerId: typeof row.peer_id === "string" ? row.peer_id : null,
+    username: String(row.peer_username ?? "player"),
+    displayName:
+      typeof row.peer_display_name === "string" ? row.peer_display_name : null,
+    avatarUrl:
+      typeof row.peer_avatar_url === "string" ? row.peer_avatar_url : null,
+    lastMessageAt:
+      typeof row.last_message_at === "string" ? row.last_message_at : null,
+    unread: Number(row.unread_count ?? 0),
+    createdAt: String(row.created_at ?? new Date().toISOString()),
+  };
+}
+
+function fromConversation(row: ConversationSummary): InboxRow {
+  return {
+    id: row.id,
+    peerId: row.peer?.id ?? null,
+    username: row.peer?.username ?? "player",
+    displayName: row.peer?.display_name ?? null,
+    avatarUrl: row.peer?.avatar_url ?? null,
+    lastMessageAt: null,
+    unread: 0,
+    createdAt: row.created_at,
+  };
+}
 
 export default function MessagesPage() {
   const { user, loading, openAuthModal } = useAuth();
@@ -42,19 +113,28 @@ export default function MessagesPage() {
     );
   }
 
-  return <ConversationList userId={user.id} />;
+  return <Inbox userId={user.id} />;
 }
 
-function ConversationList({ userId }: { userId: string }) {
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+function Inbox({ userId }: { userId: string }) {
+  const [rows, setRows] = useState<InboxRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
-    const rows = await listConversations(userId);
-    setConversations(rows);
+
+    const summary = await supabase.rpc("conversation_summaries");
+
+    if (!summary.error && Array.isArray(summary.data)) {
+      setRows(summary.data.map((row) => fromSummary(row as Record<string, unknown>)));
+    } else {
+      const fallback = await listConversations(userId);
+      setRows(fallback.map(fromConversation));
+    }
+
     setLoading(false);
   }, [userId]);
 
@@ -64,8 +144,17 @@ function ConversationList({ userId }: { userId: string }) {
     });
   }, [load]);
 
+  const term = filter.trim().toLowerCase();
+  const visible = term
+    ? rows.filter(
+        (row) =>
+          row.username.toLowerCase().includes(term) ||
+          (row.displayName ?? "").toLowerCase().includes(term),
+      )
+    : rows;
+
   return (
-    <div className="mx-auto w-full max-w-2xl px-4 pb-16 pt-8 sm:px-6">
+    <div className="mx-auto w-full max-w-2xl px-4 pb-16 pt-6 sm:px-6">
       <Link
         href="/"
         className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 transition-colors hover:text-accent"
@@ -74,12 +163,32 @@ function ConversationList({ userId }: { userId: string }) {
         Back to feed
       </Link>
 
-      <h1 className="mt-5 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
-        Messages
-      </h1>
-      <p className="mt-1 text-sm text-slate-400">
-        Private chats with players you have clicked both ways.
-      </p>
+      <div className="mt-4 flex items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+            Messages
+          </h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Private chats with players you clicked both ways.
+          </p>
+        </div>
+        <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1 text-[11px] text-slate-400">
+          <Lock className="h-3 w-3 text-accent" />
+          Encrypted
+        </span>
+      </div>
+
+      <div className="relative mt-5">
+        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+        <input
+          type="search"
+          value={filter}
+          onChange={(event) => setFilter(event.target.value)}
+          placeholder="Search conversations"
+          aria-label="Search conversations"
+          className="h-11 w-full rounded-xl border border-white/[0.08] bg-white/[0.04] pl-10 pr-4 text-sm text-white placeholder:text-slate-500 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30"
+        />
+      </div>
 
       {error && (
         <p className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
@@ -87,54 +196,77 @@ function ConversationList({ userId }: { userId: string }) {
         </p>
       )}
 
-      <div className="mt-6 overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.03]">
+      <div className="mt-5 overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.03]">
         {loading ? (
-          <div className="flex justify-center py-16">
-            <Loader className="h-6 w-6 animate-spin text-accent" />
+          <div className="divide-y divide-white/[0.06]">
+            {Array.from({ length: 4 }, (_, index) => (
+              <div key={index} className="flex items-center gap-3 px-4 py-4">
+                <div className="skeleton-shimmer h-11 w-11 rounded-full" />
+                <div className="flex-1 space-y-2">
+                  <div className="skeleton-shimmer h-3 w-32 rounded" />
+                  <div className="skeleton-shimmer h-3 w-48 rounded" />
+                </div>
+              </div>
+            ))}
           </div>
-        ) : conversations.length === 0 ? (
+        ) : visible.length === 0 ? (
           <div className="px-6 py-14 text-center">
             <MessageCircle className="mx-auto h-10 w-10 text-slate-600" />
-            <p className="mt-4 text-sm font-medium text-white">No conversations yet</p>
+            <p className="mt-4 text-sm font-medium text-white">
+              {term ? "No conversations match" : "No conversations yet"}
+            </p>
             <p className="mt-1 text-xs text-slate-500">
-              Visit a player&apos;s profile, click each other, then send a message.
+              {term
+                ? "Try a different name."
+                : "Visit a player's profile, click each other, then send a message."}
             </p>
           </div>
         ) : (
           <ul className="divide-y divide-white/[0.06]">
-            {conversations.map((conversation) => {
-              const peer = conversation.peer;
+            {visible.map((row) => (
+              <li key={row.id}>
+                <Link
+                  href={`/messages/${row.id}`}
+                  className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.04]"
+                >
+                  <span className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/10 bg-black/30 text-slate-500">
+                    {row.avatarUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={row.avatarUrl}
+                        alt=""
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <UserRound className="h-5 w-5" />
+                    )}
+                    {row.unread > 0 && (
+                      <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-bold text-[#04120a]">
+                        {row.unread > 9 ? "9+" : row.unread}
+                      </span>
+                    )}
+                  </span>
 
-              return (
-                <li key={conversation.id}>
-                  <Link
-                    href={`/messages/${conversation.id}`}
-                    className="flex items-center gap-3 px-4 py-3 transition-colors hover:bg-white/[0.04]"
-                  >
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-black/30 text-slate-500">
-                      {peer?.avatar_url ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={peer.avatar_url}
-                          alt=""
-                          className="h-full w-full object-cover"
-                        />
-                      ) : (
-                        <UserRound className="h-5 w-5" />
-                      )}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-white">
-                        {peer?.display_name ?? peer?.username ?? "Unknown player"}
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-medium text-white">
+                        {row.displayName ?? row.username}
                       </span>
-                      <span className="block text-xs text-slate-500">
-                        @{peer?.username ?? "unknown"} · End-to-end encrypted
+                      <span className="shrink-0 text-[10px] text-slate-500">
+                        {formatWhen(row.lastMessageAt ?? row.createdAt)}
                       </span>
                     </span>
-                  </Link>
-                </li>
-              );
-            })}
+                    <span className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+                      <span className="truncate">@{row.username}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="truncate">
+                        {row.lastMessageAt ? "Encrypted message" : "Say hi"}
+                      </span>
+                    </span>
+                  </span>
+                </Link>
+              </li>
+            ))}
           </ul>
         )}
       </div>

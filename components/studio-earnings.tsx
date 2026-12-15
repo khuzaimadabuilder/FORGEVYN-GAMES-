@@ -357,21 +357,45 @@ function Requirement({
   value: number;
   required: number;
 }) {
-  const progress = Math.min(100, Math.round((value / required) * 100));
+  const progress = Math.min(100, Math.round((value / Math.max(1, required)) * 100));
+  const radius = 26;
+  const circumference = 2 * Math.PI * radius;
+  const offset = circumference - (progress / 100) * circumference;
+  const complete = progress >= 100;
 
   return (
-    <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
-      <div className="flex items-center justify-between text-[11px]">
-        <span className="text-slate-400">{label}</span>
-        <span className="font-medium text-slate-200">
-          {value.toLocaleString("en-US")} / {required.toLocaleString("en-US")}
-        </span>
-      </div>
-      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10">
-        <div
-          className={`h-full rounded-full ${progress >= 100 ? "bg-accent" : "bg-amber-300"}`}
-          style={{ width: `${progress}%` }}
+    <div className="flex items-center gap-3 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
+      <svg viewBox="0 0 64 64" className="h-16 w-16 shrink-0 -rotate-90">
+        <circle
+          cx="32"
+          cy="32"
+          r={radius}
+          fill="none"
+          stroke="rgba(255,255,255,0.08)"
+          strokeWidth="6"
         />
+        <circle
+          cx="32"
+          cy="32"
+          r={radius}
+          fill="none"
+          stroke={complete ? "#22c55e" : "#fbbf24"}
+          strokeWidth="6"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={offset}
+          className="transition-[stroke-dashoffset] duration-700 ease-out"
+        />
+      </svg>
+
+      <div className="min-w-0">
+        <p className="text-[11px] text-slate-400">{label}</p>
+        <p className="mt-0.5 truncate text-sm font-semibold text-white">
+          {value.toLocaleString("en-US")} / {required.toLocaleString("en-US")}
+        </p>
+        <p className={`text-[10px] ${complete ? "text-accent" : "text-slate-500"}`}>
+          {progress}%
+        </p>
       </div>
     </div>
   );

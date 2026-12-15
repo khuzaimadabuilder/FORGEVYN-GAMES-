@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { UserRound, X } from "lucide-react";
+import { ChevronRight, UserRound, X } from "lucide-react";
 import {
   getClickConnections,
   type ClickConnections,
@@ -45,35 +45,41 @@ export function ClickStats({
         <button
           type="button"
           onClick={() => setOpen("clicked")}
-          className="text-left transition-colors hover:text-accent"
+          className="group text-left"
         >
-          <strong className="block text-base font-semibold text-white">
+          <strong className="block text-base font-semibold text-white transition-colors group-hover:text-accent">
             {connections.clicked.length}
           </strong>
-          <span className="text-xs text-slate-500">Clicked</span>
+          <span className="flex items-center gap-0.5 text-xs text-slate-500 transition-colors group-hover:text-accent">
+            Clicked
+            <ChevronRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
+          </span>
         </button>
         <button
           type="button"
           onClick={() => setOpen("clicking")}
-          className="text-left transition-colors hover:text-accent"
+          className="group text-left"
         >
-          <strong className="block text-base font-semibold text-white">
+          <strong className="block text-base font-semibold text-white transition-colors group-hover:text-accent">
             {connections.clicking.length}
           </strong>
-          <span className="text-xs text-slate-500">{incomingLabel}</span>
+          <span className="flex items-center gap-0.5 text-xs text-slate-500 transition-colors group-hover:text-accent">
+            {incomingLabel}
+            <ChevronRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
+          </span>
         </button>
       </div>
 
       {open && (
         <div
-          className="fixed inset-0 z-[120] flex items-end justify-center bg-black/80 backdrop-blur-sm sm:items-center sm:p-4"
+          className="animate-fade-in fixed inset-0 z-[120] flex items-end justify-center bg-black/80 backdrop-blur-sm sm:items-center sm:p-4"
           onClick={() => setOpen(null)}
           role="dialog"
           aria-modal="true"
           aria-label={label}
         >
           <div
-            className="max-h-[80dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-white/10 bg-[#0b1424] p-5 shadow-2xl sm:rounded-3xl"
+            className="animate-slide-up max-h-[80dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-white/10 bg-[#0b1424] p-5 shadow-2xl sm:animate-pop sm:rounded-3xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3">

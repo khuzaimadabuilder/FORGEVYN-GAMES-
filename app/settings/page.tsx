@@ -30,6 +30,7 @@ export default function SettingsPage() {
 
   const [profile, setProfile] = useState<ProfileRow | null>(null);
   const [blocked, setBlocked] = useState<BlockedProfile[]>([]);
+  const [blockedFilter, setBlockedFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [unblocking, setUnblocking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -85,6 +86,14 @@ export default function SettingsPage() {
   }
 
   const isPrivate = profile?.is_private ?? false;
+  const blockedTerm = blockedFilter.trim().toLowerCase();
+  const filteredBlocked = blockedTerm
+    ? blocked.filter(
+        (item) =>
+          item.username.toLowerCase().includes(blockedTerm) ||
+          (item.display_name ?? "").toLowerCase().includes(blockedTerm),
+      )
+    : blocked;
 
   async function togglePrivacy() {
     if (!profile || busy) return;
@@ -113,6 +122,15 @@ export default function SettingsPage() {
 
   async function handleUnblock(id: string) {
     if (unblocking) return;
+
+    const target = blocked.find((item) => item.id === id);
+    if (
+      !window.confirm(
+        `Unblock @${target?.username ?? "this player"}? They will be able to click and message you again.`,
+      )
+    ) {
+      return;
+    }
 
     setUnblocking(id);
     setError(null);
@@ -209,23 +227,35 @@ export default function SettingsPage() {
             </p>
           </div>
 
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isPrivate}
-            aria-label="Private account"
-            onClick={() => void togglePrivacy()}
-            disabled={!profile || busy}
-            className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
-              isPrivate ? "bg-accent" : "bg-white/15"
-            }`}
-          >
+          <div className="flex shrink-0 items-center gap-2">
             <span
-              className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${
-                isPrivate ? "left-6" : "left-1"
+              className={`text-[11px] font-medium ${isPrivate ? "text-slate-500" : "text-white"}`}
+            >
+              Public
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isPrivate}
+              aria-label="Private account"
+              onClick={() => void togglePrivacy()}
+              disabled={!profile || busy}
+              className={`relative h-7 w-12 rounded-full transition-colors disabled:opacity-50 ${
+                isPrivate ? "bg-accent" : "bg-white/15"
               }`}
-            />
-          </button>
+            >
+              <span
+                className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${
+                  isPrivate ? "left-6" : "left-1"
+                }`}
+              />
+            </button>
+            <span
+              className={`text-[11px] font-medium ${isPrivate ? "text-accent" : "text-slate-500"}`}
+            >
+              Private
+            </span>
+          </div>
         </div>
       </section>
 
@@ -238,11 +268,23 @@ export default function SettingsPage() {
           Blocked users cannot click, message or interact with you.
         </p>
 
+        {blocked.length > 0 && (
+          <input
+            value={blockedFilter}
+            onChange={(event) => setBlockedFilter(event.target.value)}
+            placeholder="Search blocked users"
+            aria-label="Search blocked users"
+            className="mt-4 h-10 w-full rounded-xl border border-white/[0.08] bg-black/30 px-3 text-xs text-white placeholder:text-slate-500 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30"
+          />
+        )}
+
         {blocked.length === 0 ? (
           <p className="mt-4 text-sm text-slate-500">You haven&apos;t blocked anyone.</p>
+        ) : filteredBlocked.length === 0 ? (
+          <p className="mt-4 text-sm text-slate-500">No blocked users match.</p>
         ) : (
           <ul className="mt-4 divide-y divide-white/[0.06]">
-            {blocked.map((item) => (
+            {filteredBlocked.map((item) => (
               <li key={item.id} className="flex items-center gap-3 py-3">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/10 bg-black/30 text-slate-500">
                   {item.avatar_url ? (

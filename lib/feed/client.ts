@@ -134,6 +134,30 @@ export async function loadFeed(userId: string | null): Promise<FeedLoadResult> {
     ? await fallbackCandidates()
     : (rpc.data as CandidateRow[]).map((row) => toCandidate(row));
 
+  const creatorIds = [
+    ...new Set(candidates.map((game) => game.creator_id).filter(Boolean)),
+  ];
+  const avatarById = new Map<string, string | null>();
+
+  if (creatorIds.length > 0) {
+    const { data: creators } = await supabase
+      .from("profiles")
+      .select("id, avatar_url")
+      .in("id", creatorIds);
+
+    for (const row of creators ?? []) {
+      avatarById.set(
+        row.id as string,
+        typeof row.avatar_url === "string" ? row.avatar_url : null,
+      );
+    }
+  }
+
+  const withAvatars = candidates.map((game) => ({
+    ...game,
+    creator_avatar_url: avatarById.get(game.creator_id) ?? null,
+  }));
+
   const viewerData = userId ? await loadViewerData(userId) : null;
   const localSeen = loadLocalSeen();
   const seenIds = new Set<string>([
@@ -142,7 +166,7 @@ export async function loadFeed(userId: string | null): Promise<FeedLoadResult> {
   ]);
 
   const games = rankFeed({
-    candidates,
+    candidates: withAvatars,
     viewer: {
       userId,
       likedIds: new Set(viewerData?.likedIds ?? []),

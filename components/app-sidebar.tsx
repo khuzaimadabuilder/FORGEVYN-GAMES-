@@ -7,12 +7,14 @@ import {
   Bell,
   Gamepad2,
   LogIn,
+  MoreHorizontal,
   Search,
   Send,
   Settings,
   ShieldCheck,
   UserRound,
   Wrench,
+  X,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
 import { supabase } from "@/lib/supabase/client";
@@ -30,14 +32,17 @@ export function AppSidebar() {
   const { user, openAuthModal } = useAuth();
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [isModerator, setIsModerator] = useState(false);
-  const [unread, setUnread] = useState(0);
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [unreadMessages, setUnreadMessages] = useState(0);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   useEffect(() => {
     if (!user) {
       queueMicrotask(() => {
         setAvatarUrl(null);
         setIsModerator(false);
-        setUnread(0);
+        setUnreadNotifications(0);
+        setUnreadMessages(0);
       });
       return;
     }
@@ -45,19 +50,21 @@ export function AppSidebar() {
     let cancelled = false;
 
     queueMicrotask(async () => {
-      const [profileResult, moderatorResult, unreadResult] = await Promise.all([
-        supabase
-          .from("profiles")
-          .select("avatar_url")
-          .eq("id", user.id)
-          .maybeSingle(),
-        supabase.rpc("is_moderator"),
-        supabase
-          .from("notifications")
-          .select("id", { count: "exact", head: true })
-          .eq("user_id", user.id)
-          .is("read_at", null),
-      ]);
+      const [profileResult, moderatorResult, notificationResult, messageResult] =
+        await Promise.all([
+          supabase
+            .from("profiles")
+            .select("avatar_url")
+            .eq("id", user.id)
+            .maybeSingle(),
+          supabase.rpc("is_moderator"),
+          supabase
+            .from("notifications")
+            .select("id", { count: "exact", head: true })
+            .eq("user_id", user.id)
+            .is("read_at", null),
+          supabase.rpc("unread_message_count"),
+        ]);
 
       if (cancelled) return;
 
@@ -67,7 +74,10 @@ export function AppSidebar() {
           : null,
       );
       setIsModerator(!moderatorResult.error && Boolean(moderatorResult.data));
-      setUnread(unreadResult.count ?? 0);
+      setUnreadNotifications(notificationResult.count ?? 0);
+      setUnreadMessages(
+        messageResult.error ? 0 : Number(messageResult.data ?? 0),
+      );
     });
 
     return () => {
@@ -75,7 +85,7 @@ export function AppSidebar() {
     };
   }, [user, pathname]);
 
-  const primaryItems: NavItem[] = [
+  const contentItems: NavItem[] = [
     {
       href: "/",
       label: "Feed",
@@ -92,13 +102,14 @@ export function AppSidebar() {
       href: "/messages",
       label: "Messages",
       icon: <Send className="h-5 w-5" />,
+      badge: unreadMessages,
       match: (path) => path.startsWith("/messages"),
     },
     {
       href: "/notifications",
       label: "Notifications",
       icon: <Bell className="h-5 w-5" />,
-      badge: unread,
+      badge: unreadNotifications,
       match: (path) => path.startsWith("/notifications"),
     },
     {
@@ -144,26 +155,48 @@ export function AppSidebar() {
     },
   ];
 
-  const items = [...primaryItems, ...accountItems];
+  // Phones get the five main destinations plus a "More" sheet.
+  const mobileMain: NavItem[] = [
+    contentItems[0],
+    contentItems[1],
+    contentItems[2],
+    contentItems[3],
+    accountItems[0],
+  ];
+  const mobileMore: NavItem[] = [
+    ...contentItems.slice(4),
+    accountItems[1],
+  ];
 
   function itemClass(active: boolean): string {
-    return `group relative flex h-11 w-11 items-center justify-center rounded-xl transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 ${
+    return `group relative flex h-11 w-11 items-center justify-center rounded-xl transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 active:scale-95 ${
       active
-        ? "bg-accent/15 text-accent"
+        ? "bg-accent/15 text-accent shadow-[0_0_22px_-8px_rgba(34,197,94,0.9)]"
         : "text-slate-400 hover:bg-white/[0.06] hover:text-white"
     }`;
   }
 
-  function renderIcon(item: NavItem) {
+  function renderIcon(item: NavItem, indicator = false) {
     return (
       <>
         {item.icon}
+        {indicator && item.match(pathname) && (
+          <span className="absolute -left-2.5 top-1/2 h-5 w-0.5 -translate-y-1/2 rounded-full bg-accent" />
+        )}
         {item.badge ? (
           <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-bold text-[#04120a]">
             {item.badge > 9 ? "9+" : item.badge}
           </span>
         ) : null}
       </>
+    );
+  }
+
+  function tooltip(item: NavItem) {
+    return (
+      <span className="pointer-events-none absolute left-full z-50 ml-2 whitespace-nowrap rounded-lg border border-white/10 bg-[#0b1220] px-2.5 py-1 text-xs font-medium text-white opacity-0 shadow-xl transition-opacity group-hover:opacity-100">
+        {item.label}
+      </span>
     );
   }
 
@@ -177,7 +210,7 @@ export function AppSidebar() {
         <Link
           href="/"
           aria-label="ForgeVyn home"
-          className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl border border-accent/30 bg-accent/10"
+          className="mb-2 flex h-10 w-10 items-center justify-center rounded-xl border border-accent/30 bg-accent/10 transition-transform hover:scale-105"
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
@@ -189,58 +222,48 @@ export function AppSidebar() {
         </Link>
 
         <nav className="flex flex-1 flex-col items-center gap-1.5">
-          {primaryItems.map((item) => {
-            const active = item.match(pathname);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-label={item.label}
-                title={item.label}
-                aria-current={active ? "page" : undefined}
-                className={itemClass(active)}
-              >
-                {renderIcon(item)}
-                <span className="pointer-events-none absolute left-full z-50 ml-2 whitespace-nowrap rounded-lg border border-white/10 bg-[#0b1220] px-2.5 py-1 text-xs font-medium text-white opacity-0 shadow-xl transition-opacity group-hover:opacity-100">
-                  {item.label}
-                </span>
-              </Link>
-            );
-          })}
+          {contentItems.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-label={item.label}
+              title={item.label}
+              aria-current={item.match(pathname) ? "page" : undefined}
+              className={itemClass(item.match(pathname))}
+            >
+              {renderIcon(item, true)}
+              {tooltip(item)}
+            </Link>
+          ))}
         </nav>
 
         <div className="flex flex-col items-center gap-1.5 border-t border-white/[0.06] pt-3">
-          {accountItems.map((item) => {
-            const active = item.match(pathname);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-label={item.label}
-                title={item.label}
-                aria-current={active ? "page" : undefined}
-                className={itemClass(active)}
-              >
-                {renderIcon(item)}
-                <span className="pointer-events-none absolute left-full z-50 ml-2 whitespace-nowrap rounded-lg border border-white/10 bg-[#0b1220] px-2.5 py-1 text-xs font-medium text-white opacity-0 shadow-xl transition-opacity group-hover:opacity-100">
-                  {item.label}
-                </span>
-              </Link>
-            );
-          })}
-        </div>
+          {accountItems.map((item) => (
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-label={item.label}
+              title={item.label}
+              aria-current={item.match(pathname) ? "page" : undefined}
+              className={itemClass(item.match(pathname))}
+            >
+              {renderIcon(item, true)}
+              {tooltip(item)}
+            </Link>
+          ))}
 
-        {!user && (
-          <button
-            type="button"
-            onClick={() => openAuthModal("Sign in to ForgeVyn.")}
-            aria-label="Sign in"
-            title="Sign in"
-            className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-white/[0.06] hover:text-white"
-          >
-            <LogIn className="h-5 w-5" />
-          </button>
-        )}
+          {!user && (
+            <button
+              type="button"
+              onClick={() => openAuthModal("Sign in to ForgeVyn.")}
+              aria-label="Sign in"
+              title="Sign in"
+              className="flex h-11 w-11 items-center justify-center rounded-xl text-slate-400 transition-all hover:bg-white/[0.06] hover:text-white active:scale-95"
+            >
+              <LogIn className="h-5 w-5" />
+            </button>
+          )}
+        </div>
       </aside>
 
       {/* Mobile bottom icon bar */}
@@ -248,37 +271,91 @@ export function AppSidebar() {
         aria-label="Main"
         className="fixed inset-x-0 bottom-0 z-50 flex h-16 items-center justify-around border-t border-white/[0.06] bg-background/95 px-1 backdrop-blur-xl sm:hidden"
       >
-        {items.map((item) => {
-          const active = item.match(pathname);
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              aria-label={item.label}
-              title={item.label}
-              aria-current={active ? "page" : undefined}
-              className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
-                active
-                  ? "bg-accent/15 text-accent"
-                  : "text-slate-400 hover:bg-white/[0.06] hover:text-white"
-              }`}
-            >
-              {renderIcon(item)}
-            </Link>
-          );
-        })}
+        {mobileMain.map((item) => (
+          <Link
+            key={item.href}
+            href={item.href}
+            aria-label={item.label}
+            aria-current={item.match(pathname) ? "page" : undefined}
+            className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition-all active:scale-95 ${
+              item.match(pathname)
+                ? "bg-accent/15 text-accent"
+                : "text-slate-400 hover:bg-white/[0.06] hover:text-white"
+            }`}
+          >
+            {renderIcon(item)}
+          </Link>
+        ))}
 
-        {!user && (
+        {mobileMore.length > 0 && (
           <button
             type="button"
-            onClick={() => openAuthModal("Sign in to ForgeVyn.")}
-            aria-label="Sign in"
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+            onClick={() => setMoreOpen(true)}
+            aria-label="More"
+            aria-expanded={moreOpen}
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-slate-400 transition-all hover:bg-white/[0.06] hover:text-white active:scale-95"
           >
-            <LogIn className="h-5 w-5" />
+            <MoreHorizontal className="h-5 w-5" />
           </button>
         )}
       </nav>
+
+      {/* Mobile "More" sheet */}
+      {moreOpen && (
+        <div className="fixed inset-0 z-[60] sm:hidden">
+          <button
+            type="button"
+            aria-label="Close menu"
+            onClick={() => setMoreOpen(false)}
+            className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+          />
+          <div className="animate-slide-up absolute inset-x-0 bottom-16 rounded-t-3xl border-t border-white/10 bg-[#0b1220] p-4 pb-5 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold text-white">More</p>
+              <button
+                type="button"
+                onClick={() => setMoreOpen(false)}
+                aria-label="Close menu"
+                className="rounded-lg p-2 text-slate-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-3 grid grid-cols-4 gap-2">
+              {mobileMore.map((item) => (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setMoreOpen(false)}
+                  className={`flex flex-col items-center gap-1.5 rounded-xl border border-white/[0.06] px-2 py-3 text-[11px] font-medium transition-colors ${
+                    item.match(pathname)
+                      ? "bg-accent/10 text-accent"
+                      : "bg-white/[0.03] text-slate-300"
+                  }`}
+                >
+                  {item.icon}
+                  {item.label}
+                </Link>
+              ))}
+
+              {!user && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    openAuthModal("Sign in to ForgeVyn.");
+                  }}
+                  className="flex flex-col items-center gap-1.5 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2 py-3 text-[11px] font-medium text-slate-300"
+                >
+                  <LogIn className="h-5 w-5" />
+                  Sign in
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

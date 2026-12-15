@@ -7,8 +7,10 @@ import {
   ImagePlus,
   Loader,
   Lock,
+  MoreHorizontal,
   Rocket,
   Save,
+  Search,
   Trash2,
   Undo2,
 } from "lucide-react";
@@ -55,6 +57,10 @@ export function StudioLibrary() {
   const [refreshToken, setRefreshToken] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [filter, setFilter] = useState<"all" | "published" | "draft" | "banned">(
+    "all",
+  );
+  const [search, setSearch] = useState("");
 
   const refresh = useCallback(() => {
     setRefreshToken((token) => token + 1);
@@ -102,6 +108,13 @@ export function StudioLibrary() {
   const limit = Number(developer.storage_limit_bytes ?? 5_368_709_120);
   const storageStatus = getStorageStatus(used, limit);
 
+  const term = search.trim().toLowerCase();
+  const visibleGames = games.filter((game) => {
+    const statusOk = filter === "all" || game.status === filter;
+    const searchOk = !term || game.title.toLowerCase().includes(term);
+    return statusOk && searchOk;
+  });
+
   return (
     <div className="mt-8">
       <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
@@ -121,16 +134,23 @@ export function StudioLibrary() {
           </div>
         </div>
 
-        <div className="mt-4 rounded-xl border border-amber-400/25 bg-amber-400/10 p-4 text-xs text-amber-200">
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <p>
-              <strong>Misleading thumbnails that misrepresent your game are not allowed.</strong> On
-              low-effort games they forfeit ad revenue, block monetization, and
-              can be reported by players.
-            </p>
-          </div>
-        </div>
+        <details className="group mt-4 rounded-xl border border-amber-400/25 bg-amber-400/10 text-xs text-amber-200">
+          <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 [&::-webkit-details-marker]:hidden">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span className="flex-1 font-medium">Thumbnail rules</span>
+            <span className="text-[10px] text-amber-200/70 group-open:hidden">
+              Show
+            </span>
+            <span className="hidden text-[10px] text-amber-200/70 group-open:inline">
+              Hide
+            </span>
+          </summary>
+          <p className="px-4 pb-4 leading-5">
+            Misleading thumbnails that misrepresent your game are not allowed.
+            On low-effort games they forfeit ad revenue, block monetization and
+            can be reported by players.
+          </p>
+        </details>
       </div>
 
       {error && (
@@ -146,6 +166,46 @@ export function StudioLibrary() {
         </p>
       )}
 
+      {!loading && games.length > 0 && (
+        <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="inline-flex overflow-x-auto rounded-full border border-white/[0.08] bg-white/[0.03] p-1">
+            {(
+              [
+                { value: "all", label: "All" },
+                { value: "published", label: "Published" },
+                { value: "draft", label: "Draft" },
+                { value: "banned", label: "Banned" },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.value}
+                type="button"
+                onClick={() => setFilter(item.value)}
+                aria-pressed={filter === item.value}
+                className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all ${
+                  filter === item.value
+                    ? "bg-white/10 text-white"
+                    : "text-slate-400 hover:text-white"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative sm:ml-auto sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search your games"
+              aria-label="Search your games"
+              className="h-10 w-full rounded-xl border border-white/[0.08] bg-black/30 pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30"
+            />
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <div className="mt-8 flex justify-center py-16">
           <Loader className="h-6 w-6 animate-spin text-accent" />
@@ -157,9 +217,16 @@ export function StudioLibrary() {
             Deploy a game through your MCP client, then publish it here.
           </p>
         </div>
+      ) : visibleGames.length === 0 ? (
+        <div className="mt-8 rounded-2xl border border-dashed border-white/10 p-10 text-center">
+          <p className="text-sm font-medium text-white">No games match</p>
+          <p className="mt-1 text-xs text-slate-400">
+            Try a different filter or search.
+          </p>
+        </div>
       ) : (
         <div className="mt-6 grid gap-4 lg:grid-cols-2">
-          {games.map((game) => (
+          {visibleGames.map((game) => (
             <LibraryGameCard
               key={`${game.id}-${game.title}-${game.updated_at}`}
               game={game}
@@ -536,15 +603,25 @@ function LibraryGameCard({
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={removeGame}
-          disabled={busy || locked}
-          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-rose-400/25 bg-rose-500/10 px-3 text-xs font-medium text-rose-200 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          Delete
-        </button>
+        <details className="relative ml-auto">
+          <summary
+            aria-label="More actions"
+            className="flex h-10 w-10 cursor-pointer list-none items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-300 transition-colors hover:text-white [&::-webkit-details-marker]:hidden"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </summary>
+          <div className="animate-pop absolute bottom-12 right-0 z-20 w-40 overflow-hidden rounded-xl border border-white/10 bg-[#0b1220] shadow-2xl">
+            <button
+              type="button"
+              onClick={removeGame}
+              disabled={busy || locked}
+              className="flex w-full items-center gap-2 px-3 py-2.5 text-xs font-medium text-rose-200 transition-colors hover:bg-rose-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete game
+            </button>
+          </div>
+        </details>
       </div>
     </article>
   );

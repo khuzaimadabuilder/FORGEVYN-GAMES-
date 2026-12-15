@@ -112,12 +112,12 @@ The shared engine and four playable starters are defined in `lib/mcp/mini-engine
 
 Every starter is a single self-contained HTML file with no external scripts. `get_template` returns the identical HTML, already containing the inlined `ForgeVynMini` engine, so deployed games stay within the existing self-contained bundle validation.
 
-Studio has four tabs:
+Studio has three main tabs plus a Resources menu:
 
-- **Rules** — the full rulebook, required workflow, starter templates, ad hooks, allowed events and report reasons. The MCP `get_forgevyn_spec` tool returns this same rulebook.
-- **Starters** — the four playable 9:16 templates and the inlined mini engine.
 - **Game Library** — rename titles, upload/remove thumbnails, publish/unpublish, delete; banned games are locked.
-- **Earnings** — plays, active play time, monetization requests, and the backend-only revenue ledger.
+- **Earnings** — plays, active play time, the 10,000-plays + 10,000-minutes monetization gate, and the backend-only revenue ledger.
+- **Dev Settings** — developer profile, 5 GB storage quota and MCP tokens.
+- **Resources** → **Starters** and **Rules** — the four playable 9:16 templates, the inlined mini engine, and the full rulebook returned by MCP `get_forgevyn_spec`.
 
 Game reports include **Fake / Clickbait Thumbnail**. Feed ads appear every six games and reward hooks are attributed to the game that requested them. Revenue is calculated only in Supabase SQL/RPC with `NUMERIC` math; clients cannot write balances or payouts.
 
@@ -142,7 +142,7 @@ Apply `supabase/discovery-feed.sql` in the Supabase SQL editor before deploying 
 - Messages are encrypted with AES-GCM in the browser using a shared ECDH key. Keys are created automatically in the background on first use: the public key lives in a public table for key exchange, while the private key is stored owner-only and imported on every session. There is no passphrase or setup screen.
 - Navigation is an icon rail on desktop (Feed, Search, Messages, Studio, Profile, Settings) and an icon bar on mobile. The feed shows one 9:16 game at a time with swipe scrolling and ArrowUp/ArrowDown navigation; `/search` has All / Accounts / Games tabs.
 
-Apply `supabase/social-profile-chat.sql`, `supabase/chat-instant-keys.sql` and `supabase/privacy-blocks.sql` in the Supabase SQL editor to add these tables, RPCs and storage policies.
+Apply `supabase/social-profile-chat.sql`, `supabase/chat-instant-keys.sql`, `supabase/privacy-blocks.sql`, `supabase/chat-auto-conversations.sql` and `supabase/social-chat-polish.sql` in the Supabase SQL editor to add these tables, RPCs and storage policies.
 
 Server environment required for deploy/update (never commit secrets):
 

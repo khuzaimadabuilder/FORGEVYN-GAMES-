@@ -9,6 +9,8 @@ import {
   useState,
   type CSSProperties,
   type FormEvent,
+  type MouseEvent as ReactMouseEvent,
+  type TouchEvent as ReactTouchEvent,
 } from "react";
 import {
   AlertTriangle,
@@ -19,14 +21,17 @@ import {
   Heart,
   Loader,
   MessageSquare,
+  MoreHorizontal,
   Play,
   RotateCcw,
   Share2,
+  UserRound,
   X,
 } from "lucide-react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "@/components/auth-modal";
+import { useToast } from "@/components/toast";
 import {
   GameCrashFallback,
   GameErrorBoundary,
@@ -150,6 +155,7 @@ function reportErrorMessage(error: { code?: string; message?: string }): string 
 
 export default function FeedPage() {
   const { user, openAuthModal } = useAuth();
+  const { showToast } = useToast();
   const userId = user?.id ?? null;
 
   const [games, setGames] = useState<FeedGame[]>([]);
@@ -160,12 +166,12 @@ export default function FeedPage() {
 
   const [reactions, setReactions] = useState<ReactionSets | null>(null);
   const [pending, setPending] = useState<Record<string, boolean>>({});
-  const [reactionError, setReactionError] = useState<string | null>(null);
 
   const router = useRouter();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const startIdRef = useRef<string | null>(null);
   const [cardSize, setCardSize] = useState({ width: 0, height: 0 });
+  const [activeIndex, setActiveIndex] = useState(0);
 
   const seenRef = useRef<Set<string>>(new Set());
   const pendingViewsRef = useRef<Set<string>>(new Set());
@@ -299,7 +305,6 @@ export default function FeedPage() {
     const delta = wasActive ? -1 : 1;
     const table = kind === "liked" ? "game_likes" : "saved_games";
 
-    setReactionError(null);
     setPending((current) => ({ ...current, [pendingKey]: true }));
     setReactions((current) =>
       flipReaction(current, user.id, kind, gameId, !wasActive),
@@ -327,7 +332,7 @@ export default function FeedPage() {
       setGames((current) =>
         current.map((game) => applyCountDelta(game, kind, -delta)),
       );
-      setReactionError(reactionErrorMessage(requestError));
+      showToast(reactionErrorMessage(requestError), "error");
     }
 
     setPending((current) => {
@@ -385,6 +390,30 @@ export default function FeedPage() {
     const observer = new ResizeObserver(update);
     observer.observe(element);
     return () => observer.disconnect();
+  }, [loading]);
+
+  // Track which game is on screen for the position pill and first-card hint.
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+
+    let frame = 0;
+
+    const onScroll = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const index = Math.round(
+          element.scrollTop / Math.max(1, element.clientHeight),
+        );
+        setActiveIndex(Math.max(0, index));
+      });
+    };
+
+    element.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      element.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(frame);
+    };
   }, [loading]);
 
   // Keyboard ArrowUp / ArrowDown moves exactly one game.
@@ -457,19 +486,17 @@ export default function FeedPage() {
 
   return (
     <div className="relative flex flex-1 flex-col">
-      {reactionError && (
-        <div className="absolute left-1/2 top-3 z-30 flex w-[min(92vw,440px)] -translate-x-1/2 items-start gap-2 rounded-xl border border-rose-500/30 bg-[#1a0b12]/95 p-3 text-xs text-rose-300 shadow-xl backdrop-blur">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <p className="flex-1">{reactionError}</p>
-          <button
-            type="button"
-            onClick={() => setReactionError(null)}
-            aria-label="Dismiss"
-            className="rounded p-0.5 text-rose-300/70 transition-colors hover:text-rose-200"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
+      {games.length > 0 && (
+        <>
+          <div className="animate-fade-in pointer-events-none absolute left-3 top-3 z-20 rounded-full border border-white/10 bg-black/45 px-2.5 py-1 text-[11px] font-medium text-white/80 backdrop-blur">
+            {Math.min(activeIndex + 1, games.length)} / {games.length}
+          </div>
+          {activeIndex === 0 && (
+            <div className="animate-fade-in pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-white/10 bg-black/45 px-3 py-1 text-[11px] font-medium text-white/80 backdrop-blur">
+              Swipe up · ↑ ↓
+            </div>
+          )}
+        </>
       )}
 
       {loading ? (
@@ -572,7 +599,28 @@ function ShortsCard({
 }) {
   const cardRef = useRef<HTMLElement | null>(null);
   const seenOnceRef = useRef(false);
+  const lastTapRef = useRef(0);
   const [shareNotice, setShareNotice] = useState<string | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [burstKey, setBurstKey] = useState(0);
+
+  function burstLike() {
+    setBurstKey((value) => value + 1);
+    if (!liked && !likeDisabled) onLike();
+  }
+
+  function handleDoubleClick(event: ReactMouseEvent<HTMLElement>) {
+    if ((event.target as HTMLElement).closest("button, a")) return;
+    burstLike();
+  }
+
+  function handleTouchEnd(event: ReactTouchEvent<HTMLElement>) {
+    if ((event.target as HTMLElement).closest("button, a")) return;
+
+    const now = Date.now();
+    if (now - lastTapRef.current < 300) burstLike();
+    lastTapRef.current = now;
+  }
 
   async function shareGame() {
     const url = `${window.location.origin}/?start=${game.id}`;
@@ -626,6 +674,8 @@ function ShortsCard({
     <article
       ref={cardRef}
       style={cardStyle}
+      onDoubleClick={handleDoubleClick}
+      onTouchEnd={handleTouchEnd}
       className="relative mx-auto aspect-[9/16] w-full max-w-[440px] overflow-hidden rounded-3xl border border-white/[0.08] bg-[#0b1424] shadow-2xl transition-colors hover:border-accent/30"
     >
       <div
@@ -641,17 +691,44 @@ function ShortsCard({
         )}
       </div>
 
-      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/25 to-black/10" />
+      <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/40 to-black/5" />
 
-      <button
-        type="button"
-        onClick={onReport}
-        aria-label={`Report ${game.title}`}
-        title="Report this game"
-        className="absolute right-3 top-3 z-10 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/45 text-white/90 backdrop-blur-md transition-colors hover:border-rose-400/40 hover:bg-rose-500/20 hover:text-rose-200"
-      >
-        <Flag className="h-4 w-4" />
-      </button>
+      {burstKey > 0 && (
+        <span
+          key={burstKey}
+          className="animate-heart pointer-events-none absolute inset-0 z-20 flex items-center justify-center"
+        >
+          <Heart className="h-24 w-24 fill-white text-white drop-shadow-[0_0_24px_rgba(34,197,94,0.85)]" />
+        </span>
+      )}
+
+      <div className="absolute right-3 top-3 z-20">
+        <button
+          type="button"
+          onClick={() => setMenuOpen((value) => !value)}
+          aria-label="Game options"
+          aria-expanded={menuOpen}
+          className="flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-black/45 text-white/90 backdrop-blur-md transition-colors hover:bg-white/15"
+        >
+          <MoreHorizontal className="h-4 w-4" />
+        </button>
+
+        {menuOpen && (
+          <div className="animate-pop absolute right-0 top-11 w-36 overflow-hidden rounded-xl border border-white/10 bg-[#0b1220] shadow-2xl">
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onReport();
+              }}
+              className="flex w-full items-center gap-2 px-3 py-2.5 text-xs font-medium text-slate-200 transition-colors hover:bg-rose-500/10 hover:text-rose-300"
+            >
+              <Flag className="h-3.5 w-3.5" />
+              Report game
+            </button>
+          </div>
+        )}
+      </div>
 
       <button
         type="button"
@@ -706,8 +783,20 @@ function ShortsCard({
         <div className="flex items-center gap-2">
           <Link
             href={`/profile/${game.creator_username ?? "unknown"}`}
-            className="text-xs text-accent hover:underline"
+            className="flex items-center gap-1.5 text-xs text-accent hover:underline"
           >
+            <span className="flex h-5 w-5 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-black/40 text-slate-400">
+              {game.creator_avatar_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={game.creator_avatar_url}
+                  alt=""
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <UserRound className="h-3 w-3" />
+              )}
+            </span>
             @{game.creator_username ?? "unknown"}
           </Link>
           {game.creator_id && (

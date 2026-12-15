@@ -5,16 +5,19 @@ import Link from "next/link";
 import {
   CheckCircle2,
   Gamepad2,
+  Heart,
   ImagePlus,
   Loader,
   Pencil,
   Save,
+  Share2,
   UserRound,
   X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "@/components/auth-modal";
 import { ClickStats } from "@/components/click-stats";
+import { useToast } from "@/components/toast";
 import {
   getProfileById,
   updateOwnProfile,
@@ -32,10 +35,12 @@ type ProfileGame = {
   id: string;
   title: string;
   thumbnail_url: string | null;
+  likes_count: number;
 };
 
 export default function ProfilePage() {
   const { user, loading, developer, openAuthModal } = useAuth();
+  const { showToast } = useToast();
 
   const [profile, setProfile] = useState<ProfileRow | null>(null);
   const [displayName, setDisplayName] = useState("");
@@ -57,7 +62,7 @@ export default function ProfilePage() {
       getProfileById(user.id),
       supabase
         .from("games")
-        .select("id, title, thumbnail_url")
+        .select("id, title, thumbnail_url, likes_count")
         .eq("creator_id", user.id)
         .eq("status", "published")
         .order("created_at", { ascending: false })
@@ -87,7 +92,7 @@ export default function ProfilePage() {
 
     const savedGamesResult = await supabase
       .from("games")
-      .select("id, title, thumbnail_url")
+      .select("id, title, thumbnail_url, likes_count")
       .in("id", savedIds);
 
     const byId = new Map(
@@ -216,6 +221,26 @@ export default function ProfilePage() {
     setNotice("Profile saved.");
   }
 
+  async function shareProfile() {
+    if (!profile) return;
+
+    const url = `${window.location.origin}/profile/${profile.username}`;
+
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: `${profile.display_name ?? profile.username} on ForgeVyn`,
+          url,
+        });
+      } else {
+        await navigator.clipboard.writeText(url);
+        showToast("Profile link copied.", "success");
+      }
+    } catch {
+      // User cancelled the share sheet.
+    }
+  }
+
   const games = tab === "posted" ? postedGames : savedGames;
 
   return (
@@ -248,18 +273,28 @@ export default function ProfilePage() {
                   Dev
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => setEditing((value) => !value)}
-                className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-slate-200 transition-colors hover:text-accent"
-              >
-                {editing ? (
-                  <X className="h-3.5 w-3.5" />
-                ) : (
-                  <Pencil className="h-3.5 w-3.5" />
-                )}
-                {editing ? "Cancel" : "Edit Profile"}
-              </button>
+              <div className="ml-auto flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void shareProfile()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-slate-200 transition-colors hover:text-accent"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                  Share
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditing((value) => !value)}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-slate-200 transition-colors hover:text-accent"
+                >
+                  {editing ? (
+                    <X className="h-3.5 w-3.5" />
+                  ) : (
+                    <Pencil className="h-3.5 w-3.5" />
+                  )}
+                  {editing ? "Cancel" : "Edit Profile"}
+                </button>
+              </div>
             </div>
 
             <p className="mt-0.5 text-sm text-slate-400">
@@ -367,7 +402,7 @@ export default function ProfilePage() {
         )}
       </section>
 
-      <div className="mt-5 flex gap-2 border-b border-white/[0.06]">
+      <div className="sticky top-0 z-30 -mx-4 mt-5 flex gap-2 border-b border-white/[0.06] bg-background/90 px-4 backdrop-blur sm:mx-0 sm:px-0">
         {(
           [
             { value: "posted", label: "Posted Games", count: postedGames.length },
@@ -425,6 +460,10 @@ export default function ProfilePage() {
                       <Gamepad2 className="h-8 w-8" />
                     </span>
                   )}
+                  <span className="absolute inset-0 flex items-center justify-center gap-1 bg-black/55 text-xs font-semibold text-white opacity-0 transition-opacity group-hover:opacity-100">
+                    <Heart className="h-4 w-4 fill-current text-rose-400" />
+                    {game.likes_count}
+                  </span>
                 </span>
                 <span className="block truncate px-3 py-2 text-sm font-medium text-white">
                   {game.title}
