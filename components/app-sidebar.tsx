@@ -7,8 +7,8 @@ import {
   Bell,
   Gamepad2,
   LogIn,
-  MessageCircle,
   Search,
+  Send,
   Settings,
   ShieldCheck,
   UserRound,
@@ -91,7 +91,7 @@ export function AppSidebar() {
     {
       href: "/messages",
       label: "Messages",
-      icon: <MessageCircle className="h-5 w-5" />,
+      icon: <Send className="h-5 w-5" />,
       match: (path) => path.startsWith("/messages"),
     },
     {

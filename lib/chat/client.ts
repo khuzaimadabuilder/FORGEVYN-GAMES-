@@ -52,7 +52,7 @@ export async function getChatKey(userId: string): Promise<ChatKeyRow | null> {
 
   if (error || !data || typeof data.private_key_raw !== "string") return null;
 
-  const publicKey = await getPublicKey(userId);
+  const { publicKey } = await getPublicKey(userId);
   if (!publicKey) return null;
 
   return {
@@ -82,15 +82,21 @@ export async function saveChatKey(
   return publicResult.error?.message ?? null;
 }
 
-export async function getPublicKey(userId: string): Promise<string | null> {
+export async function getPublicKey(
+  userId: string,
+): Promise<{ publicKey: string | null; error: string | null }> {
   const { data, error } = await supabase
     .from("user_public_keys")
     .select("public_key")
     .eq("user_id", userId)
     .maybeSingle();
 
-  if (error || !data) return null;
-  return typeof data.public_key === "string" ? data.public_key : null;
+  if (error) return { publicKey: null, error: error.message };
+
+  return {
+    publicKey: typeof data?.public_key === "string" ? data.public_key : null,
+    error: null,
+  };
 }
 
 export async function createConversation(

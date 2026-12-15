@@ -15,7 +15,7 @@ import { useAuth } from "@/components/auth-modal";
 import { ClickButton } from "@/components/click-button";
 import { ClickStats } from "@/components/click-stats";
 import { supabase } from "@/lib/supabase/client";
-import { getPublicKey, createConversation } from "@/lib/chat/client";
+import { createConversation } from "@/lib/chat/client";
 import {
   blockUser,
   getProfileByUsername,
@@ -99,13 +99,6 @@ function PublicProfileContent() {
 
     setBusy(true);
     setError(null);
-
-    const peerKey = await getPublicKey(profile.id);
-    if (!peerKey) {
-      setError("This player hasn't set up encrypted chat yet.");
-      setBusy(false);
-      return;
-    }
 
     const result = await createConversation(profile.id);
     if (result.error || !result.id) {

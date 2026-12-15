@@ -8,7 +8,7 @@ import { createIdentity, importPrivateKey } from "./crypto";
 const identityCache = new Map<string, CryptoKey>();
 const inflight = new Map<string, Promise<CryptoKey>>();
 
-async function loadIdentity(userId: string): Promise<CryptoKey> {
+export async function ensureChatIdentity(userId: string): Promise<CryptoKey> {
   const cached = identityCache.get(userId);
   if (cached) return cached;
 
@@ -67,7 +67,7 @@ export function useChatIdentity(userId: string | null): {
       setError(null);
 
       try {
-        const key = await loadIdentity(userId);
+        const key = await ensureChatIdentity(userId);
         if (!cancelled) setPrivateKey(key);
       } catch (identityError) {
         if (!cancelled) {

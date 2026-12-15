@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase/client";
+import { ensureChatIdentity } from "@/lib/chat/use-chat-identity";
 
 /**
  * Authentication toolkit:
@@ -90,6 +91,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return () => subscription.subscription.unsubscribe();
   }, []);
+
+  // Silently provision chat keys for every signed-in user so direct messages
+  // don't depend on the other person visiting /messages first.
+  useEffect(() => {
+    const userId = user?.id;
+    if (!userId) return;
+
+    queueMicrotask(() => {
+      void ensureChatIdentity(userId).catch(() => {
+        // Key provisioning retries next session; chat stays usable meanwhile.
+      });
+    });
+  }, [user]);
 
   // Developer status is the real permission layer: a developer_profiles row
   // is what unlocks the Studio, publishing, earnings and dev settings.

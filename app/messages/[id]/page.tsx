@@ -92,6 +92,7 @@ function ChatThread({
   } = useChatIdentity(userId);
   const [peer, setPeer] = useState<ChatPeer | null>(null);
   const [sharedKey, setSharedKey] = useState<CryptoKey | null>(null);
+  const [peerKeyMissing, setPeerKeyMissing] = useState(false);
   const [messages, setMessages] = useState<MessageRow[]>([]);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -112,17 +113,23 @@ function ChatThread({
 
     setPeer(other);
     setMessages(rows);
+    setPeerKeyMissing(false);
 
     if (other) {
-      const publicKey = await getPublicKey(other.id);
-      if (publicKey) {
+      const { publicKey, error: keyLookupError } = await getPublicKey(other.id);
+
+      if (keyLookupError) {
+        setError("Couldn't reach chat encryption right now. Try reloading.");
+      } else if (!publicKey) {
+        // The conversation exists; their key is created the next time they
+        // sign in, so this is a waiting state rather than an error.
+        setPeerKeyMissing(true);
+      } else {
         try {
           setSharedKey(await deriveSharedKey(privateKey, publicKey));
         } catch {
           setError("Could not establish the encrypted channel with this player.");
         }
-      } else {
-        setError("This player hasn't set up encrypted chat yet.");
       }
     }
 
@@ -267,6 +274,24 @@ function ChatThread({
         </p>
       )}
 
+      {peerKeyMissing && (
+        <div className="mt-3 rounded-xl border border-white/10 bg-white/[0.04] p-4 text-xs leading-5 text-slate-400">
+          <p className="font-medium text-white">Chat created</p>
+          <p className="mt-1">
+            Waiting for @{peer?.username ?? "them"} to open ForgeVyn chat. Their
+            key is created automatically the next time they sign in, then this
+            conversation unlocks.
+          </p>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="mt-2 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 font-medium text-slate-200 transition-colors hover:text-accent"
+          >
+            Check again
+          </button>
+        </div>
+      )}
+
       <div className="min-h-[40dvh] flex-1 space-y-2 overflow-y-auto py-5">
         {keyLoading || loading ? (
           <div className="flex justify-center py-10">
@@ -285,7 +310,9 @@ function ChatThread({
             <MessageCircle className="mx-auto h-8 w-8 text-slate-600" />
             <p className="mt-3 text-sm text-white">No messages yet</p>
             <p className="mt-1 text-xs text-slate-500">
-              Say hi — only you and {peer?.display_name ?? "them"} can read this.
+              {peerKeyMissing
+                ? "This chat unlocks automatically once they open ForgeVyn."
+                : `Say hi — only you and ${peer?.display_name ?? "them"} can read this.`}
             </p>
           </div>
         ) : (
