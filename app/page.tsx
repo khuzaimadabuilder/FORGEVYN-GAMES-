@@ -826,6 +826,7 @@ function ReactionButton({
   disabled: boolean;
   onClick: () => void;
 }) {
+  const [pulse, setPulse] = useState(0);
   const activeClasses =
     tone === "rose"
       ? "border-rose-400/50 bg-rose-500/25 text-rose-400"
@@ -834,21 +835,36 @@ function ReactionButton({
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={() => {
+        setPulse((value) => value + 1);
+        onClick();
+      }}
       aria-pressed={active}
       aria-label={label}
       title={label}
       disabled={disabled}
-      className="flex flex-col items-center gap-1.5 transition-transform hover:scale-105 disabled:cursor-wait disabled:hover:scale-100"
+      className="flex flex-col items-center gap-1.5 transition-transform hover:scale-105 active:scale-90 disabled:cursor-wait disabled:hover:scale-100"
     >
       <span
-        className={`flex h-11 w-11 items-center justify-center rounded-full border backdrop-blur-md transition-colors ${
+        key={pulse}
+        className={`relative flex h-11 w-11 items-center justify-center rounded-full border backdrop-blur-md transition-colors ${
           active ? activeClasses : "border-white/15 bg-black/45 text-white"
-        }`}
+        } ${pulse > 0 ? "animate-pop" : ""}`}
       >
         {icon}
+        {pulse > 0 && (
+          <span
+            aria-hidden="true"
+            className="animate-ring pointer-events-none absolute inset-0 rounded-full border-2 border-current"
+          />
+        )}
       </span>
-      <span className="text-[11px] font-semibold text-white/90 drop-shadow">
+      <span
+        key={`count-${pulse}`}
+        className={`text-[11px] font-semibold text-white/90 drop-shadow ${
+          pulse > 0 ? "animate-pop" : ""
+        }`}
+      >
         {formatCount(count)}
       </span>
     </button>
