@@ -274,25 +274,63 @@ function feedUrl(origin: string, gameId: string): string {
   return `${base}/?game=${encodeURIComponent(gameId)}`;
 }
 
-async function handleListGames(tokenHash: string): Promise<unknown> {
-  const { data, error } = await publicSupabase.rpc("mcp_list_games", {
-    p_token_hash: tokenHash,
-  });
+async function handleListGames(auth: McpAuth): Promise<unknown> {
+  // Resolve by the authenticated user id (not the raw token), so personal
+  // tokens and OAuth tokens both work.
+  const admin = getAdminSupabase();
 
-  if (error || !data) {
+  const { data, error } = await admin
+    .from("games")
+    .select("id, title, status, version, storage_bytes, updated_at")
+    .eq("creator_id", auth.userId)
+    .order("updated_at", { ascending: false });
+
+  if (error) {
     throw new ToolError("Could not list your games.", -32003);
   }
 
-  const rows = Array.isArray(data) ? data : [];
-
-  return rows.map((row) => ({
+  return (data ?? []).map((row) => ({
     id: row.id,
     title: row.title,
     status: row.status,
     version: num(row.version, 1),
-    storageBytes: num(row.storageBytes ?? row.storage_bytes),
-    updatedAt: row.updatedAt ?? row.updated_at,
+    storageBytes: num(row.storage_bytes),
+    updatedAt: row.updated_at,
   }));
+}
+
+async function handleGetGame(auth: McpAuth, args: ToolArgs): Promise<unknown> {
+  const admin = getAdminSupabase();
+  const gameId = readString(args, "gameId")?.trim();
+
+  if (!gameId) {
+    throw new ToolError("gameId is required.");
+  }
+
+  const { data, error } = await admin
+    .from("games")
+    .select(
+      "id, title, description, status, version, hashtags, template_slug, game_code, updated_at",
+    )
+    .eq("id", gameId)
+    .eq("creator_id", auth.userId)
+    .maybeSingle();
+
+  if (error || !data) {
+    throw new ToolError("Game not found for this developer.", -32004);
+  }
+
+  return {
+    id: data.id,
+    title: data.title,
+    description: data.description,
+    status: data.status,
+    version: num(data.version, 1),
+    hashtags: Array.isArray(data.hashtags) ? data.hashtags : [],
+    template: data.template_slug ?? null,
+    updatedAt: data.updated_at,
+    code: data.game_code,
+  };
 }
 
 async function handleDeploy(
@@ -573,7 +611,7 @@ export async function POST(request: Request) {
 
           return jsonRpcResult(
             id,
-            toolResult(await handleListGames(tokenHash)),
+            toolResult(await handleListGames(auth)),
           );
         }
 
@@ -612,6 +650,14 @@ export async function POST(request: Request) {
           }
 
           return jsonRpcResult(id, toolResult(payload));
+        }
+
+        if (name === "get_game") {
+          if (!hasScope(auth, "mcp.read")) {
+            throw new ToolError("Token does not include the mcp.read scope.", -32003);
+          }
+
+          return jsonRpcResult(id, toolResult(await handleGetGame(auth, args)));
         }
 
         if (name === "deploy_game") {

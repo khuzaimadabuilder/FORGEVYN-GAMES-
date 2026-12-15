@@ -155,7 +155,7 @@ export const FORGEVYN_WORKFLOW = [
   "3. Build a self-contained 9:16 HTML game from that starting point, keeping the ForgeVynMini engine inline.",
   "4. Call deploy_game with a title and code — the game is created as draft.",
   "5. Call list_games to find the gameId when you need to revise a game.",
-  "6. Call update_game with the gameId and replacement code.",
+  "6. Call get_game with the gameId to fetch its current HTML, improve it, then call update_game with the gameId and replacement code.",
   "7. Ask the developer to publish the draft in Studio → Game Library.",
 ] as const;
 
@@ -276,6 +276,23 @@ export const MCP_TOOLS = [
           enum: STARTER_TEMPLATE_IDS,
           description:
             "Starter template id. Use the templates array from get_forgevyn_spec for descriptions.",
+        },
+      },
+    },
+  },
+  {
+    name: "get_game",
+    description:
+      "Returns one of the authenticated developer's games with its full HTML source, title, description, status, version, hashtags and template. Use it before update_game so an upgrade preserves the existing gameplay.",
+    inputSchema: {
+      type: "object",
+      required: ["gameId"],
+      additionalProperties: false,
+      properties: {
+        gameId: {
+          type: "string",
+          format: "uuid",
+          description: "Id of a game owned by this developer.",
         },
       },
     },
