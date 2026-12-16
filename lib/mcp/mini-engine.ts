@@ -69,6 +69,57 @@ export const FORGEVYN_MINI_ENGINE = String.raw`(function () {
   function createSound() {
     var context = null;
 
+    // Every effect is a short list of synthesized notes: f=frequency,
+    // d=duration, t=wave, v=volume, e=end frequency, at=start offset.
+    var SOUNDS = {
+      click: [{ f: 480, d: 0.04, t: 'sine', v: 0.02 }],
+      pop: [{ f: 700, d: 0.06, t: 'sine', v: 0.03, e: 900 }],
+      jump: [{ f: 520, d: 0.09, t: 'square', v: 0.032, e: 780 }],
+      coin: [
+        { f: 988, d: 0.06, t: 'sine', v: 0.035 },
+        { f: 1319, d: 0.1, t: 'sine', v: 0.035, at: 0.06 }
+      ],
+      score: [{ f: 880, d: 0.08, t: 'sine', v: 0.04, e: 1320 }],
+      powerup: [
+        { f: 523, d: 0.08, t: 'square', v: 0.03 },
+        { f: 659, d: 0.08, t: 'square', v: 0.03, at: 0.08 },
+        { f: 784, d: 0.12, t: 'square', v: 0.03, at: 0.16 }
+      ],
+      laser: [{ f: 1200, d: 0.12, t: 'square', v: 0.028, e: 220 }],
+      hit: [{ f: 170, d: 0.18, t: 'sawtooth', v: 0.045, e: 60 }],
+      explosion: [
+        { f: 120, d: 0.3, t: 'sawtooth', v: 0.05, e: 40 },
+        { f: 220, d: 0.18, t: 'square', v: 0.03, e: 60, at: 0.02 }
+      ],
+      over: [
+        { f: 220, d: 0.2, t: 'triangle', v: 0.04, e: 110 },
+        { f: 140, d: 0.3, t: 'sawtooth', v: 0.035, e: 65, at: 0.12 }
+      ],
+      lose: [
+        { f: 330, d: 0.18, t: 'triangle', v: 0.035, e: 220 },
+        { f: 220, d: 0.24, t: 'triangle', v: 0.035, e: 110, at: 0.16 }
+      ],
+      win: [
+        { f: 523, d: 0.1, t: 'sine', v: 0.035 },
+        { f: 659, d: 0.1, t: 'sine', v: 0.035, at: 0.1 },
+        { f: 784, d: 0.1, t: 'sine', v: 0.035, at: 0.2 },
+        { f: 1047, d: 0.2, t: 'sine', v: 0.035, at: 0.3 }
+      ],
+      error: [
+        { f: 200, d: 0.12, t: 'square', v: 0.035 },
+        { f: 160, d: 0.16, t: 'square', v: 0.03, at: 0.12 }
+      ],
+      notify: [
+        { f: 880, d: 0.07, t: 'sine', v: 0.03 },
+        { f: 1175, d: 0.1, t: 'sine', v: 0.03, at: 0.07 }
+      ],
+      whoosh: [{ f: 300, d: 0.2, t: 'triangle', v: 0.02, e: 900 }],
+      heart: [
+        { f: 660, d: 0.08, t: 'sine', v: 0.03 },
+        { f: 990, d: 0.12, t: 'sine', v: 0.03, at: 0.08 }
+      ]
+    };
+
     function audio() {
       try {
         if (!context) {
@@ -83,13 +134,13 @@ export const FORGEVYN_MINI_ENGINE = String.raw`(function () {
       }
     }
 
-    function tone(frequency, duration, type, volume, endFrequency) {
+    function tone(frequency, duration, type, volume, endFrequency, at) {
       var audioContext = audio();
       if (!audioContext) return;
 
       var oscillator = audioContext.createOscillator();
       var gain = audioContext.createGain();
-      var now = audioContext.currentTime;
+      var now = audioContext.currentTime + Math.max(0, at || 0);
       var length = Math.max(0.03, duration || 0.1);
 
       oscillator.type = type || 'sine';
@@ -114,17 +165,14 @@ export const FORGEVYN_MINI_ENGINE = String.raw`(function () {
     return {
       resume: audio,
       play: function (name) {
-        if (name === 'jump') tone(520, 0.09, 'square', 0.032, 780);
-        else if (name === 'score') tone(880, 0.08, 'sine', 0.04, 1320);
-        else if (name === 'hit') tone(170, 0.18, 'sawtooth', 0.045, 60);
-        else if (name === 'over') {
-          tone(220, 0.2, 'triangle', 0.04, 110);
-          window.setTimeout(function () {
-            tone(140, 0.3, 'sawtooth', 0.035, 65);
-          }, 120);
-        } else {
-          tone(660, 0.06, 'sine', 0.025, 880);
+        var steps = SOUNDS[name] || SOUNDS.pop;
+        for (var i = 0; i < steps.length; i += 1) {
+          var step = steps[i];
+          tone(step.f, step.d, step.t, step.v, step.e, step.at);
         }
+      },
+      list: function () {
+        return Object.keys(SOUNDS);
       },
       tone: tone
     };
@@ -538,9 +586,9 @@ export const MINI_ENGINE_API = [
       "Lightweight collision and math helpers for small canvas games.",
   },
   {
-    name: "engine.sound.play('jump' | 'score' | 'hit' | 'over')",
+    name: "engine.sound.play(name) / engine.sound.list() / engine.sound.tone(freq, duration, type, volume, endFreq)",
     description:
-      "Zero-file Web Audio sound effects. Audio is unlocked on the first pointer or keyboard input.",
+      "Zero-file Web Audio sound library. Names: click, pop, jump, coin, score, powerup, laser, hit, explosion, over, lose, win, error, notify, whoosh, heart. Audio is unlocked on the first pointer or keyboard input.",
   },
   {
     name: "engine.requestRevive() / requestReward(type) / onRewardGranted(cb)",

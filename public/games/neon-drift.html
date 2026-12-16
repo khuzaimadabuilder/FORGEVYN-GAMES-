@@ -222,6 +222,82 @@
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
   const rand = (a, b) => a + Math.random() * (b - a);
 
+  const BEST_KEY = "neon-drift-best";
+  try {
+    state.best = Math.max(0, Math.floor(Number(localStorage.getItem(BEST_KEY)) || 0));
+  } catch (err) { /* storage can be unavailable */ }
+
+  const sound = (() => {
+    let ctx = null;
+    const effects = {
+      click: [{ f: 480, d: 0.04, t: "sine", v: 0.02 }],
+      coin: [
+        { f: 988, d: 0.06, t: "sine", v: 0.035 },
+        { f: 1319, d: 0.1, t: "sine", v: 0.035, at: 0.06 },
+      ],
+      score: [{ f: 880, d: 0.08, t: "sine", v: 0.04, e: 1320 }],
+      powerup: [
+        { f: 523, d: 0.08, t: "square", v: 0.03 },
+        { f: 659, d: 0.08, t: "square", v: 0.03, at: 0.08 },
+        { f: 784, d: 0.12, t: "square", v: 0.03, at: 0.16 },
+      ],
+      hit: [{ f: 170, d: 0.18, t: "sawtooth", v: 0.045, e: 60 }],
+      explosion: [
+        { f: 120, d: 0.3, t: "sawtooth", v: 0.05, e: 40 },
+        { f: 220, d: 0.18, t: "square", v: 0.03, e: 60, at: 0.02 },
+      ],
+      over: [
+        { f: 220, d: 0.2, t: "triangle", v: 0.04, e: 110 },
+        { f: 140, d: 0.3, t: "sawtooth", v: 0.035, e: 65, at: 0.12 },
+      ],
+    };
+
+    function audio() {
+      try {
+        if (!ctx) {
+          const AudioCtor = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtor) return null;
+          ctx = new AudioCtor();
+        }
+        if (ctx.state === "suspended") ctx.resume();
+        return ctx;
+      } catch (err) {
+        return null;
+      }
+    }
+
+    function tone(freq, duration, type, volume, end, at) {
+      const ac = audio();
+      if (!ac) return;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      const now = ac.currentTime + Math.max(0, at || 0);
+      const length = Math.max(0.03, duration || 0.1);
+      osc.type = type || "sine";
+      osc.frequency.setValueAtTime(Math.max(20, freq || 440), now);
+      if (end) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, end), now + length);
+      }
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, volume || 0.03), now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + length);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(now);
+      osc.stop(now + length + 0.03);
+    }
+
+    return {
+      play(name) {
+        const steps = effects[name];
+        if (!steps) return;
+        for (const step of steps) {
+          tone(step.f, step.d, step.t, step.v, step.e, step.at);
+        }
+      },
+    };
+  })();
+
   function updateHud() {
     const s = String(Math.floor(state.score));
     const b = String(state.best);
@@ -301,6 +377,7 @@
     state.shake = 0;
     state.flash = 0;
     state.shipX = W / 2;
+    sound.play("powerup");
     overlay.classList.add("hidden");
     updateHud();
     try { stage.focus(); } catch (err) { /* ignore */ }
@@ -328,6 +405,11 @@
   function die() {
     state.mode = "over";
     state.best = Math.max(state.best, Math.floor(state.score));
+    try {
+      localStorage.setItem(BEST_KEY, String(state.best));
+    } catch (err) { /* storage can be unavailable */ }
+    sound.play("explosion");
+    sound.play("over");
     state.shake = 1;
     state.flash = 0.8;
     burst(state.shipX, state.shipY, "#22c55e", 24, 250);
@@ -379,7 +461,9 @@
 
     if (state.mode === "playing") {
       state.t += dt;
+      const beforeHundred = Math.floor(state.score / 100);
       state.score += dt * 9;
+      if (Math.floor(state.score / 100) > beforeHundred) sound.play("score");
 
       const speed = W * 1.5;
       let dir = 0;
@@ -432,6 +516,7 @@
           if (!o.dead && Math.hypot(o.x - state.shipX, o.y - state.shipY) < o.r * 1.5 + halfW) {
             o.dead = true;
             state.score += 25;
+            sound.play("coin");
             burst(o.x, o.y, "#4ade80", 10, 150);
           }
         }
