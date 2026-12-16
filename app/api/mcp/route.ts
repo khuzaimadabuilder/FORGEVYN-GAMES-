@@ -310,40 +310,6 @@ async function handleListGames(auth: McpAuth): Promise<unknown> {
   }));
 }
 
-/**
- * URL-hosted games store only a link in game_code. Fetch the real HTML so MCP
- * clients can read and upgrade the game. Restricted to ForgeVyn hosts to avoid
- * server-side request forgery.
- */
-async function fetchHostedGameSource(sourceUrl: string): Promise<string | null> {
-  try {
-    const url = new URL(sourceUrl);
-    const host = url.hostname.toLowerCase();
-
-    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-    if (host !== "forgevyn.com" && host !== "www.forgevyn.com") return null;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
-
-    try {
-      const response = await fetch(url.toString(), {
-        signal: controller.signal,
-        redirect: "follow",
-      });
-
-      if (!response.ok) return null;
-
-      const text = await response.text();
-      return text.slice(0, 2_000_000);
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch {
-    return null;
-  }
-}
-
 async function handleGetGame(auth: McpAuth, args: ToolArgs): Promise<unknown> {
   const admin = getAdminSupabase();
   const gameId = readString(args, "gameId")?.trim();
@@ -355,7 +321,7 @@ async function handleGetGame(auth: McpAuth, args: ToolArgs): Promise<unknown> {
   const { data, error } = await admin
     .from("games")
     .select(
-      "id, title, description, status, version, hashtags, template_slug, game_code, updated_at",
+      "id, title, description, status, version, hashtags, template_slug, game_code, source_code, updated_at",
     )
     .eq("id", gameId)
     .eq("creator_id", auth.userId)
@@ -369,9 +335,12 @@ async function handleGetGame(auth: McpAuth, args: ToolArgs): Promise<unknown> {
   const sourceUrl = /^https?:\/\//i.test(storedCode.trim())
     ? storedCode.trim()
     : null;
-  const resolvedCode = sourceUrl
-    ? await fetchHostedGameSource(sourceUrl)
-    : null;
+  // URL-hosted games keep a readable HTML snapshot in source_code so MCP
+  // clients can upgrade them without fetching the URL server-side.
+  const sourceSnapshot =
+    typeof data.source_code === "string" && data.source_code.trim()
+      ? data.source_code
+      : null;
 
   return {
     id: data.id,
@@ -383,8 +352,8 @@ async function handleGetGame(auth: McpAuth, args: ToolArgs): Promise<unknown> {
     template: data.template_slug ?? null,
     updatedAt: data.updated_at,
     sourceUrl,
-    codeResolved: Boolean(resolvedCode),
-    code: resolvedCode ?? storedCode,
+    codeResolved: Boolean(sourceUrl && sourceSnapshot),
+    code: sourceUrl ? (sourceSnapshot ?? storedCode) : storedCode,
   };
 }
 
