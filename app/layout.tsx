@@ -21,11 +21,23 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://forgevyn.com"),
   applicationName: "ForgeVyn",
   title: {
-    default: "ForgeVyn — Play. Build. Earn.",
+    default: "ForgeVyn – Free Browser Games to Play, Build & Earn",
     template: "%s · ForgeVyn",
   },
   description:
-    "Discover community-made browser games, build your own in Studio, and earn from every play on ForgeVyn.",
+    "Play free 9:16 browser games, discover indie creators, build HTML5 games with AI, and earn from your games on ForgeVyn.",
+  keywords: [
+    "free browser games",
+    "online games",
+    "HTML5 games",
+    "indie games",
+    "play games online",
+    "game development",
+    "create games",
+    "earn from games",
+    "vertical games",
+    "ForgeVyn",
+  ],
   manifest: "/manifest.webmanifest",
   icons: {
     icon: [
@@ -46,9 +58,9 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     siteName: "ForgeVyn",
-    title: "ForgeVyn — Play. Build. Earn.",
+    title: "ForgeVyn – Free Browser Games to Play, Build & Earn",
     description:
-      "Discover community-made browser games, build your own in Studio, and earn from every play on ForgeVyn.",
+      "Play free 9:16 browser games, discover indie creators, build HTML5 games with AI, and earn from your games on ForgeVyn.",
     url: "https://forgevyn.com",
     images: [
       {
@@ -61,9 +73,9 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "ForgeVyn — Play. Build. Earn.",
+    title: "ForgeVyn – Free Browser Games to Play, Build & Earn",
     description:
-      "Discover community-made browser games, build your own in Studio, and earn from every play.",
+      "Play free 9:16 browser games, build HTML5 games with AI, and earn from your games.",
     images: ["/brand/forgevyn-social.png"],
   },
   other: {

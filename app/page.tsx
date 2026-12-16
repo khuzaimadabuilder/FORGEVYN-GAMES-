@@ -484,6 +484,11 @@ export default function FeedPage() {
 
   return (
     <div className="relative flex flex-1 flex-col">
+      <h1 className="sr-only">
+        ForgeVyn – Free Browser Games to Play, Build and Earn
+      </h1>
+      <h2 className="sr-only">Trending community-made browser games</h2>
+
       {games.length > 0 && activeIndex === 0 && (
         <div className="animate-fade-in pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-white/10 bg-black/45 px-3 py-1 text-[11px] font-medium text-white/80 backdrop-blur">
           Swipe up · ↑ ↓

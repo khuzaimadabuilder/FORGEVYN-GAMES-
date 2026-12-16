@@ -238,7 +238,7 @@ function SearchContent() {
     <div className="mx-auto w-full max-w-5xl pb-10">
       <div className="sticky top-0 z-30 border-b border-white/[0.06] bg-background/90 px-4 pb-3 pt-6 backdrop-blur-xl sm:px-6">
         <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
-          Search
+          Search Games and Creators
         </h1>
 
         <div className="relative mt-4">
@@ -314,7 +314,7 @@ function SearchContent() {
         {showAccounts && (
           <section>
             <h2 className="mb-3 text-sm font-semibold uppercase tracking-[0.14em] text-slate-500">
-              Accounts
+              Creator accounts
             </h2>
             {accountsLoading ? (
               <div className="grid gap-2 sm:grid-cols-2">
@@ -386,7 +386,7 @@ function SearchContent() {
         {showGames && (
           <section>
             <h2 className="mb-3 text-sm font-semibold uppercase tracking-[0.14em] text-slate-500">
-              Games
+              Browser games
             </h2>
             {gamesLoading ? (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
