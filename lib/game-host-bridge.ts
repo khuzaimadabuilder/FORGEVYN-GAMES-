@@ -6,9 +6,13 @@
  * UI state changes, and replies with REWARD_GRANTED for ad requests.
  */
 
-const HOST_BRIDGE = `<script>
+function hostBridge(initialStorage: Record<string, string>): string {
+  const seed = JSON.stringify(initialStorage ?? {}).replace(/</g, "\\u003c");
+
+  return `<script>
 (function () {
   var rewardCallbacks = [];
+  var initialStorage = ${seed};
 
   function post(type, detail) {
     try {
@@ -42,6 +46,71 @@ const HOST_BRIDGE = `<script>
       });
     }
   };
+
+  // Sandboxed games can't touch real localStorage, so mirror it in memory and
+  // let the host persist it in Supabase (high scores, unlocks, progress).
+  var memoryStorage = {};
+  try {
+    Object.keys(initialStorage || {}).forEach(function (key) {
+      memoryStorage[key] = String(initialStorage[key]);
+    });
+  } catch (error) {}
+
+  var storageShim = {
+    getItem: function (key) {
+      key = String(key);
+      return Object.prototype.hasOwnProperty.call(memoryStorage, key)
+        ? memoryStorage[key]
+        : null;
+    },
+    setItem: function (key, value) {
+      key = String(key).slice(0, 200);
+      value = String(value).slice(0, 100000);
+      memoryStorage[key] = value;
+      post("STORAGE_SET", { key: key, value: value });
+    },
+    removeItem: function (key) {
+      key = String(key).slice(0, 200);
+      delete memoryStorage[key];
+      post("STORAGE_REMOVE", { key: key });
+    },
+    clear: function () {
+      memoryStorage = {};
+      post("STORAGE_CLEAR", {});
+    },
+    key: function (index) {
+      var keys = Object.keys(memoryStorage);
+      return index >= 0 && index < keys.length ? keys[index] : null;
+    }
+  };
+
+  try {
+    Object.defineProperty(storageShim, "length", {
+      get: function () {
+        return Object.keys(memoryStorage).length;
+      }
+    });
+  } catch (error) {}
+
+  try {
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      get: function () {
+        return storageShim;
+      }
+    });
+  } catch (error) {
+    try { window.localStorage = storageShim; } catch (error2) {}
+  }
+
+  try {
+    Object.defineProperty(window, "sessionStorage", {
+      configurable: true,
+      get: function () {
+        return storageShim;
+      }
+    });
+  } catch (error) {}
 
   window.addEventListener("message", function (event) {
     var data = event.data;
@@ -109,24 +178,30 @@ const HOST_BRIDGE = `<script>
   }, 5000);
 })();
 <\/script>`;
+}
 
 /** Put the host bridge at the top of a raw HTML game, before its own scripts. */
-export function injectHostBridge(html: string): string {
+export function injectHostBridge(
+  html: string,
+  initialStorage: Record<string, string> = {},
+): string {
+  const bridge = hostBridge(initialStorage);
+
   if (/<head[^>]*>/i.test(html)) {
-    return html.replace(/<head[^>]*>/i, (match) => `${match}${HOST_BRIDGE}`);
+    return html.replace(/<head[^>]*>/i, (match) => `${match}${bridge}`);
   }
 
   if (/<body[^>]*>/i.test(html)) {
-    return html.replace(/<body[^>]*>/i, (match) => `${match}${HOST_BRIDGE}`);
+    return html.replace(/<body[^>]*>/i, (match) => `${match}${bridge}`);
   }
 
   if (/<\/head>/i.test(html)) {
-    return html.replace(/<\/head>/i, `${HOST_BRIDGE}</head>`);
+    return html.replace(/<\/head>/i, `${bridge}</head>`);
   }
 
   if (/^<!doctype[^>]*>/i.test(html)) {
-    return html.replace(/^<!doctype[^>]*>/i, (match) => `${match}${HOST_BRIDGE}`);
+    return html.replace(/^<!doctype[^>]*>/i, (match) => `${match}${bridge}`);
   }
 
-  return `${HOST_BRIDGE}${html}`;
+  return `${bridge}${html}`;
 }

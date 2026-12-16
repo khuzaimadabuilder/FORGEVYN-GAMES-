@@ -167,6 +167,7 @@ export default function FeedPage() {
   const [error, setError] = useState<string | null>(null);
   const [activeGame, setActiveGame] = useState<FeedGame | null>(null);
   const [reportGame, setReportGame] = useState<FeedGame | null>(null);
+  const [commentsGame, setCommentsGame] = useState<FeedGame | null>(null);
 
   const [reactions, setReactions] = useState<ReactionSets | null>(null);
   const [pending, setPending] = useState<Record<string, boolean>>({});
@@ -530,6 +531,7 @@ export default function FeedPage() {
                   onSave={() => toggleReaction("saved", game.id)}
                   onTag={openTag}
                   onReport={() => openReport(game)}
+                  onComments={() => setCommentsGame(game)}
                   onSeen={() => markSeen(game.id)}
                 />
               </div>
@@ -556,6 +558,26 @@ export default function FeedPage() {
           onClose={() => setReportGame(null)}
         />
       )}
+
+      {commentsGame && (
+        <div
+          className="animate-fade-in fixed inset-0 z-[140] flex items-end justify-center bg-black/70 backdrop-blur-sm sm:items-center sm:p-4"
+          onClick={() => setCommentsGame(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Comments on ${commentsGame.title}`}
+        >
+          <div
+            className="animate-slide-up h-[75dvh] w-full max-w-md overflow-hidden rounded-t-3xl border border-white/10 sm:h-[70dvh] sm:animate-pop sm:rounded-3xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <GameComments
+              gameId={commentsGame.id}
+              onClose={() => setCommentsGame(null)}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -572,6 +594,7 @@ function ShortsCard({
   onSave,
   onTag,
   onReport,
+  onComments,
   onSeen,
 }: {
   game: FeedGame;
@@ -585,6 +608,7 @@ function ShortsCard({
   onSave: () => void;
   onTag: (tag: string) => void;
   onReport: () => void;
+  onComments: () => void;
   onSeen: () => void;
 }) {
   const cardRef = useRef<HTMLElement | null>(null);
@@ -751,6 +775,21 @@ function ShortsCard({
         />
         <button
           type="button"
+          onClick={onComments}
+          aria-label={`Comments on ${game.title}`}
+          title="Comments"
+          className="flex flex-col items-center gap-1.5 transition-transform hover:scale-105 active:scale-90"
+        >
+          <span className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-black/45 text-white backdrop-blur-md transition-colors hover:border-accent/40 hover:text-accent">
+            <MessageSquare className="h-5 w-5" />
+          </span>
+          <span className="text-[11px] font-semibold text-white/90 drop-shadow">
+            Comments
+          </span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setShareOpen(true)}
           aria-label={`Share ${game.title}`}
           title="Share"
@@ -915,6 +954,12 @@ function GamePlayer({
   const [signal, setSignal] = useState<GameSignal | null>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [gameSaves, setGameSaves] = useState<Record<string, string> | null>(null);
+  const savesRef = useRef<Record<string, string>>({});
+  const pendingSavesRef = useRef<Record<string, string>>({});
+  const pendingDeletesRef = useRef<Set<string>>(new Set());
+  const clearSavesRef = useRef(false);
+  const saveTimerRef = useRef<number | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const loadedRef = useRef(false);
   const loggedRef = useRef<Set<string>>(new Set());
@@ -933,6 +978,110 @@ function GamePlayer({
     playSecondsRef.current = 0;
     setFrameKey((key) => key + 1);
   }
+
+  // Persist the sandboxed game's mirrored localStorage (high scores, unlocks).
+  const flushSaves = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+
+    if (!userId) return;
+
+    const pending = pendingSavesRef.current;
+    const deletes = [...pendingDeletesRef.current];
+    const clearAll = clearSavesRef.current;
+
+    pendingSavesRef.current = {};
+    pendingDeletesRef.current = new Set();
+    clearSavesRef.current = false;
+
+    if (clearAll) {
+      void supabase
+        .from("game_saves")
+        .delete()
+        .eq("user_id", userId)
+        .eq("game_id", game.id);
+      return;
+    }
+
+    if (deletes.length > 0) {
+      void supabase
+        .from("game_saves")
+        .delete()
+        .eq("user_id", userId)
+        .eq("game_id", game.id)
+        .in("key", deletes);
+    }
+
+    const rows = Object.entries(pending).map(([key, value]) => ({
+      user_id: userId,
+      game_id: game.id,
+      key,
+      value,
+      updated_at: new Date().toISOString(),
+    }));
+
+    if (rows.length > 0) {
+      void supabase.from("game_saves").upsert(rows);
+    }
+  }, [userId, game.id]);
+
+  const scheduleSave = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+    }
+
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      flushSaves();
+    }, 700);
+  }, [flushSaves]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    queueMicrotask(async () => {
+      if (!userId) {
+        savesRef.current = {};
+        setGameSaves({});
+        return;
+      }
+
+      const { data } = await supabase
+        .from("game_saves")
+        .select("key, value")
+        .eq("user_id", userId)
+        .eq("game_id", game.id);
+
+      if (cancelled) return;
+
+      const map: Record<string, string> = {};
+      for (const row of data ?? []) {
+        if (typeof row.key === "string") {
+          map[row.key] = typeof row.value === "string" ? row.value : "";
+        }
+      }
+
+      savesRef.current = map;
+      setGameSaves(map);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [game.id, userId]);
+
+  useEffect(
+    () => () => {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      flushSaves();
+    },
+    [flushSaves],
+  );
 
   // A cross-origin iframe will never tell us that its game is stuck, so use a
   // generous load timeout as the fallback for URL games.
@@ -999,6 +1148,42 @@ function GamePlayer({
         return;
       }
 
+      if (
+        data.type === "STORAGE_SET" ||
+        data.type === "STORAGE_REMOVE" ||
+        data.type === "STORAGE_CLEAR"
+      ) {
+        const detail = isRecord(data.detail) ? data.detail : {};
+
+        if (data.type === "STORAGE_CLEAR") {
+          clearSavesRef.current = true;
+          savesRef.current = {};
+          pendingSavesRef.current = {};
+          pendingDeletesRef.current.clear();
+          scheduleSave();
+          return;
+        }
+
+        const key =
+          typeof detail.key === "string" ? detail.key.slice(0, 200) : "";
+        if (!key) return;
+
+        if (data.type === "STORAGE_SET") {
+          const value =
+            typeof detail.value === "string" ? detail.value.slice(0, 100000) : "";
+          savesRef.current[key] = value;
+          pendingSavesRef.current[key] = value;
+          pendingDeletesRef.current.delete(key);
+        } else {
+          delete savesRef.current[key];
+          delete pendingSavesRef.current[key];
+          pendingDeletesRef.current.add(key);
+        }
+
+        scheduleSave();
+        return;
+      }
+
       if (data.type === "GAME_OVER" || data.type === "PLAY_TIME_PING") {
         const detail = isRecord(data.detail) ? data.detail : {};
         const seconds =
@@ -1022,7 +1207,7 @@ function GamePlayer({
 
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [game.id, frameKey, userId]);
+  }, [game.id, frameKey, userId, scheduleSave]);
 
   function toggleMute() {
     const next = !muted;
@@ -1154,6 +1339,10 @@ function GamePlayer({
           >
             {frameError ? (
               <GameCrashFallback onReload={reloadFrame} onNext={onNext} />
+            ) : gameSaves === null ? (
+              <div className="flex h-full w-full items-center justify-center bg-black">
+                <Loader className="h-6 w-6 animate-spin text-accent" />
+              </div>
             ) : code ? (
               <>
                 <iframe
@@ -1163,7 +1352,7 @@ function GamePlayer({
                   srcDoc={
                     isUrl
                       ? undefined
-                      : injectHostBridge(injectCrashBridge(code))
+                      : injectHostBridge(injectCrashBridge(code), gameSaves ?? {})
                   }
                   title={game.title}
                   className="h-full w-full border-0 bg-black"
