@@ -283,7 +283,7 @@ export const MCP_TOOLS = [
   {
     name: "get_game",
     description:
-      "Returns one of the authenticated developer's games with its full HTML source, title, description, status, version, hashtags and template. Use it before update_game so an upgrade preserves the existing gameplay.",
+      "Returns one of the authenticated developer's games with its full HTML source, title, description, status, version, hashtags and template. URL-hosted ForgeVyn games are fetched and returned as real HTML (codeResolved + sourceUrl). Use it before update_game so an upgrade preserves the existing gameplay.",
     inputSchema: {
       type: "object",
       required: ["gameId"],

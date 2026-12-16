@@ -310,6 +310,40 @@ async function handleListGames(auth: McpAuth): Promise<unknown> {
   }));
 }
 
+/**
+ * URL-hosted games store only a link in game_code. Fetch the real HTML so MCP
+ * clients can read and upgrade the game. Restricted to ForgeVyn hosts to avoid
+ * server-side request forgery.
+ */
+async function fetchHostedGameSource(sourceUrl: string): Promise<string | null> {
+  try {
+    const url = new URL(sourceUrl);
+    const host = url.hostname.toLowerCase();
+
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    if (host !== "forgevyn.com" && host !== "www.forgevyn.com") return null;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+
+    try {
+      const response = await fetch(url.toString(), {
+        signal: controller.signal,
+        redirect: "follow",
+      });
+
+      if (!response.ok) return null;
+
+      const text = await response.text();
+      return text.slice(0, 2_000_000);
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return null;
+  }
+}
+
 async function handleGetGame(auth: McpAuth, args: ToolArgs): Promise<unknown> {
   const admin = getAdminSupabase();
   const gameId = readString(args, "gameId")?.trim();
@@ -331,6 +365,14 @@ async function handleGetGame(auth: McpAuth, args: ToolArgs): Promise<unknown> {
     throw new ToolError("Game not found for this developer.", -32004);
   }
 
+  const storedCode = typeof data.game_code === "string" ? data.game_code : "";
+  const sourceUrl = /^https?:\/\//i.test(storedCode.trim())
+    ? storedCode.trim()
+    : null;
+  const resolvedCode = sourceUrl
+    ? await fetchHostedGameSource(sourceUrl)
+    : null;
+
   return {
     id: data.id,
     title: data.title,
@@ -340,7 +382,9 @@ async function handleGetGame(auth: McpAuth, args: ToolArgs): Promise<unknown> {
     hashtags: Array.isArray(data.hashtags) ? data.hashtags : [],
     template: data.template_slug ?? null,
     updatedAt: data.updated_at,
-    code: data.game_code,
+    sourceUrl,
+    codeResolved: Boolean(resolvedCode),
+    code: resolvedCode ?? storedCode,
   };
 }
 
