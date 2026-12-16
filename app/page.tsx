@@ -715,7 +715,7 @@ function ShortsCard({
                 setMenuOpen(false);
                 try {
                   await navigator.clipboard.writeText(
-                    `${window.location.origin}/?start=${game.id}`,
+                    `${window.location.origin}/g/${game.id}`,
                   );
                   setShareNotice("Link copied");
                   window.setTimeout(() => setShareNotice(null), 1800);

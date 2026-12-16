@@ -9,7 +9,7 @@ export type ShareableGame = {
 };
 
 export function gameShareUrl(gameId: string): string {
-  return `${window.location.origin}/?start=${gameId}`;
+  return `${window.location.origin}/g/${gameId}`;
 }
 
 export function gameShareText(game: ShareableGame): string {

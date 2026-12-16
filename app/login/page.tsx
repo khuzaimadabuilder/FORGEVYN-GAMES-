@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Gamepad2 } from "lucide-react";
 import { AuthForm, useAuth } from "@/components/auth-modal";
@@ -36,6 +37,12 @@ export default function LoginPage() {
 
         <div className="rounded-2xl border border-white/[0.06] bg-white/[0.03] p-6 sm:p-8">
           <AuthForm redirectTo="/studio" />
+          <Link
+            href="/forgot-password"
+            className="mt-4 block text-center text-xs font-medium text-accent hover:underline"
+          >
+            Forgot password?
+          </Link>
         </div>
 
         <p className="mt-4 text-center text-xs text-slate-500">

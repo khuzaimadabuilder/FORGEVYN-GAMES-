@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
 import { useToast } from "@/components/toast";
+import { supabase } from "@/lib/supabase/client";
 import {
   getProfileById,
   listBlockedUsers,
@@ -36,6 +37,7 @@ export default function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [messageBusy, setMessageBusy] = useState(false);
   const [unblocking, setUnblocking] = useState<string | null>(null);
+  const [dangerBusy, setDangerBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -168,6 +170,53 @@ export default function SettingsPage() {
     }
 
     setUnblocking(null);
+  }
+
+  async function signOutEverywhere() {
+    if (!window.confirm("Sign out of ForgeVyn on every device?")) return;
+
+    setDangerBusy("signout");
+    await supabase.auth.signOut({ scope: "global" });
+    setDangerBusy(null);
+    router.push("/");
+  }
+
+  async function deleteAccount() {
+    if (
+      !window.confirm(
+        "Delete your ForgeVyn account? Your profile, games, saves and messages will be removed.",
+      )
+    ) {
+      return;
+    }
+
+    if (!window.confirm("This cannot be undone. Delete permanently?")) return;
+
+    setDangerBusy("delete");
+    setError(null);
+
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    const response = await fetch("/api/account/delete", {
+      method: "POST",
+      headers: session?.access_token
+        ? { Authorization: `Bearer ${session.access_token}` }
+        : {},
+    });
+
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      setDangerBusy(null);
+      setError(body?.error ?? "Could not delete your account.");
+      return;
+    }
+
+    await supabase.auth.signOut();
+    router.push("/");
   }
 
   return (
@@ -366,6 +415,33 @@ export default function SettingsPage() {
             ))}
           </ul>
         )}
+      </section>
+
+      <section className="mt-4 rounded-2xl border border-rose-500/20 bg-rose-500/[0.04] p-5">
+        <h2 className="text-sm font-semibold text-white">Security</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Sign out everywhere, or permanently delete your account and content.
+        </p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => void signOutEverywhere()}
+            disabled={dangerBusy !== null}
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3.5 text-sm font-medium text-slate-200 transition-colors hover:text-accent disabled:opacity-50"
+          >
+            <LogOut className="h-4 w-4" />
+            {dangerBusy === "signout" ? "Signing out…" : "Sign out everywhere"}
+          </button>
+          <button
+            type="button"
+            onClick={() => void deleteAccount()}
+            disabled={dangerBusy !== null}
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-rose-400/25 bg-rose-500/10 px-3.5 text-sm font-medium text-rose-200 transition-colors hover:bg-rose-500/20 disabled:opacity-50"
+          >
+            <ShieldBan className="h-4 w-4" />
+            {dangerBusy === "delete" ? "Deleting…" : "Delete account"}
+          </button>
+        </div>
       </section>
 
       <p className="mt-4 text-xs text-slate-600">

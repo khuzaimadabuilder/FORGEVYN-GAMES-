@@ -15,6 +15,7 @@ import {
   Undo2,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
+import { PendingMessageRequests } from "@/components/pending-message-requests";
 import { supabase } from "@/lib/supabase/client";
 
 type ReportStatus = "open" | "reviewing" | "resolved" | "dismissed";
@@ -440,6 +441,8 @@ export default function ModerationPage() {
                 </div>
               ))}
             </div>
+
+            <PendingMessageRequests userId={user?.id ?? ""} />
 
             <div className="mt-6 flex flex-wrap gap-2">
               {MODERATION_FILTERS.map((filter) => (
