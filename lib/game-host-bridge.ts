@@ -136,7 +136,8 @@ function hostBridge(initialStorage: Record<string, string>): string {
           if (destination && this.context && destination === this.context.destination) {
             var gain = this.context.createGain();
             gain.gain.value = muted ? 0 : 1;
-            gain.connect(destination);
+            // Bypass the patched connect for the master gain itself.
+            originalConnect.call(gain, destination);
             masterGains.push(gain);
             args[0] = gain;
           }
