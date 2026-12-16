@@ -492,6 +492,17 @@ export function AuthForm({
         />
       </label>
 
+      {mode === "signin" && (
+        <div className="flex justify-end">
+          <a
+            href="/forgot-password"
+            className="text-xs font-medium text-accent hover:underline"
+          >
+            Forgot password?
+          </a>
+        </div>
+      )}
+
       {mode === "signup" && (
         <label className="flex items-start gap-2.5 rounded-xl border border-white/[0.08] bg-white/[0.03] p-3 text-xs leading-5 text-slate-400">
           <input
