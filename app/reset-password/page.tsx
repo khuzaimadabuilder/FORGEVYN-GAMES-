@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Loader, Lock } from "lucide-react";
+import { PasswordField } from "@/components/password-field";
 import { supabase } from "@/lib/supabase/client";
 
 export default function ResetPasswordPage() {
@@ -89,10 +90,9 @@ export default function ResetPasswordPage() {
           <form onSubmit={submit} className="mt-6 space-y-4">
             <label className="block">
               <span className="text-xs text-slate-400">New password</span>
-              <input
-                type="password"
+              <PasswordField
                 value={password}
-                onChange={(event) => setPassword(event.target.value)}
+                onChange={setPassword}
                 minLength={6}
                 autoComplete="new-password"
                 className="mt-1.5 h-11 w-full rounded-xl border border-white/[0.08] bg-black/30 px-4 text-sm text-white focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30"
@@ -100,10 +100,9 @@ export default function ResetPasswordPage() {
             </label>
             <label className="block">
               <span className="text-xs text-slate-400">Confirm password</span>
-              <input
-                type="password"
+              <PasswordField
                 value={confirm}
-                onChange={(event) => setConfirm(event.target.value)}
+                onChange={setConfirm}
                 minLength={6}
                 autoComplete="new-password"
                 className="mt-1.5 h-11 w-full rounded-xl border border-white/[0.08] bg-black/30 px-4 text-sm text-white focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30"

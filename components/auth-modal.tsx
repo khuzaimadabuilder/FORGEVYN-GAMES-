@@ -20,6 +20,7 @@ import {
 import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase/client";
 import { ensureChatIdentity } from "@/lib/chat/use-chat-identity";
+import { PasswordField } from "@/components/password-field";
 
 /**
  * Authentication toolkit:
@@ -480,10 +481,9 @@ export function AuthForm({
 
       <label className="block">
         <span className="text-xs text-slate-400">Password</span>
-        <input
-          type="password"
+        <PasswordField
           value={password}
-          onChange={(event) => setPassword(event.target.value)}
+          onChange={setPassword}
           placeholder="••••••••"
           autoComplete={mode === "signup" ? "new-password" : "current-password"}
           required
