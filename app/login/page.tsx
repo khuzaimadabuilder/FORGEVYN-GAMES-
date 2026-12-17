@@ -30,7 +30,7 @@ export default function LoginPage() {
             <h1 className="text-2xl font-semibold tracking-tight text-white">
               Forge<span className="text-accent">Vyn</span>
             </h1>
-            <p className="mt-1 text-sm text-slate-400">Play. Build. Earn.</p>
+            <p className="mt-1 text-sm text-slate-400">Your next gaming home.</p>
           </div>
         </div>
 

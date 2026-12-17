@@ -2,7 +2,7 @@ import type { MetadataRoute } from "next";
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "ForgeVyn — Play. Build. Earn.",
+    name: "ForgeVyn — Your next gaming home.",
     short_name: "ForgeVyn",
     description:
       "Discover community-made browser games, build your own in Studio, and earn from every play.",

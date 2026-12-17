@@ -767,17 +767,6 @@ function ShortsCard({
           disabled={likeDisabled}
           onClick={onLike}
         />
-        <ReactionButton
-          active={saved}
-          tone="accent"
-          icon={
-            <Bookmark className={`h-5 w-5 ${saved ? "fill-current" : ""}`} />
-          }
-          count={game.saves_count}
-          label={saved ? "Remove from saved" : "Save"}
-          disabled={saveDisabled}
-          onClick={onSave}
-        />
         <button
           type="button"
           onClick={onComments}
@@ -792,6 +781,17 @@ function ShortsCard({
             Comments
           </span>
         </button>
+        <ReactionButton
+          active={saved}
+          tone="accent"
+          icon={
+            <Bookmark className={`h-5 w-5 ${saved ? "fill-current" : ""}`} />
+          }
+          count={game.saves_count}
+          label={saved ? "Remove from saved" : "Save"}
+          disabled={saveDisabled}
+          onClick={onSave}
+        />
 
         <button
           type="button"

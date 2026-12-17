@@ -65,7 +65,7 @@ export default async function Image({
             {title}
           </div>
           <div style={{ fontSize: 30, color: "#94a3b8" }}>
-            Play. Build. Earn. · forgevyn.com
+            Your next gaming home. · forgevyn.com
           </div>
         </div>
       </div>

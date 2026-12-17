@@ -67,7 +67,7 @@ export const metadata: Metadata = {
         url: "/brand/forgevyn-social.png",
         width: 1200,
         height: 630,
-        alt: "ForgeVyn — Play. Build. Earn.",
+        alt: "ForgeVyn — Your next gaming home.",
       },
     ],
   },
