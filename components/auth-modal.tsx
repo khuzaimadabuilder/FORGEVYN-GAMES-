@@ -21,6 +21,7 @@ import type { User } from "@supabase/supabase-js";
 import { supabase } from "@/lib/supabase/client";
 import { ensureChatIdentity } from "@/lib/chat/use-chat-identity";
 import { PasswordField } from "@/components/password-field";
+import { Turnstile, TURNSTILE_SITE_KEY } from "@/components/turnstile";
 
 /**
  * Authentication toolkit:
@@ -304,11 +305,23 @@ export function AuthForm({
   const [error, setError] = useState<string | null>(null);
   const [awaitingConfirmation, setAwaitingConfirmation] = useState(false);
   const [acceptedTerms, setAcceptedTerms] = useState(false);
+  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [captchaNonce, setCaptchaNonce] = useState(0);
   const router = useRouter();
+
+  function resetCaptcha() {
+    setCaptchaToken(null);
+    setCaptchaNonce((value) => value + 1);
+  }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     setError(null);
+
+    if (TURNSTILE_SITE_KEY && !captchaToken) {
+      setError("Please complete the quick security check.");
+      return;
+    }
 
     const trimmedEmail = email.trim();
 
@@ -335,10 +348,12 @@ export function AuthForm({
       const { error: signInError } = await supabase.auth.signInWithPassword({
         email: trimmedEmail,
         password,
+        options: { captchaToken: captchaToken ?? undefined },
       });
 
       if (signInError) {
         setError(signInError.message);
+        resetCaptcha();
         setBusy(false);
         return;
       }
@@ -359,11 +374,15 @@ export function AuthForm({
     const { data, error: signUpError } = await supabase.auth.signUp({
       email: trimmedEmail,
       password,
-      options: { data: { username: username.trim() } },
+      options: {
+        data: { username: username.trim() },
+        captchaToken: captchaToken ?? undefined,
+      },
     });
 
     if (signUpError) {
       setError(signUpError.message);
+      resetCaptcha();
       setBusy(false);
       return;
     }
@@ -529,6 +548,8 @@ export function AuthForm({
         </label>
       )}
 
+      <Turnstile key={captchaNonce} onToken={setCaptchaToken} />
+
       {error && (
         <p className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
           <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -538,7 +559,11 @@ export function AuthForm({
 
       <button
         type="submit"
-        disabled={busy || (mode === "signup" && !acceptedTerms)}
+        disabled={
+          busy ||
+          (mode === "signup" && !acceptedTerms) ||
+          (Boolean(TURNSTILE_SITE_KEY) && !captchaToken)
+        }
         className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-accent text-sm font-semibold text-[#04120a] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:brightness-100"
       >
         {busy && <Loader className="h-4 w-4 animate-spin" />}
