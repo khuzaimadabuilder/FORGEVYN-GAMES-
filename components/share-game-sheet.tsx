@@ -31,9 +31,11 @@ type Person = {
 export function ShareGameSheet({
   game,
   onClose,
+  onShared,
 }: {
   game: ShareableGame;
   onClose: () => void;
+  onShared?: () => void;
 }) {
   const { user, openAuthModal } = useAuth();
   const { showToast } = useToast();
@@ -154,6 +156,7 @@ export function ShareGameSheet({
       setError(result);
     } else {
       setSentIds((current) => new Set(current).add(person.id));
+      onShared?.();
     }
   }
 
@@ -161,6 +164,7 @@ export function ShareGameSheet({
     try {
       await navigator.clipboard.writeText(url);
       showToast("Game link copied.", "success");
+      onShared?.();
     } catch {
       showToast("Could not copy the link.", "error");
     }
@@ -170,6 +174,7 @@ export function ShareGameSheet({
     try {
       if (navigator.share) {
         await navigator.share({ title: game.title, url });
+        onShared?.();
       } else {
         await copyLink();
       }

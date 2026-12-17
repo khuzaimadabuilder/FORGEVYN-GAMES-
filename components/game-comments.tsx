@@ -28,9 +28,11 @@ function formatDate(value: string): string {
 export function GameComments({
   gameId,
   onClose,
+  onCommented,
 }: {
   gameId: string;
   onClose: () => void;
+  onCommented?: () => void;
 }) {
   const { user, openAuthModal } = useAuth();
 
@@ -98,6 +100,7 @@ export function GameComments({
     }
 
     setBody("");
+    onCommented?.();
     void load();
   }
 

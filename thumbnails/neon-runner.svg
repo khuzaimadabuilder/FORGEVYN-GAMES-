@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 960" width="540" height="960">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#070014"/>
+      <stop offset="0.55" stop-color="#0b0526"/>
+      <stop offset="1" stop-color="#03020c"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#38bdf8" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="vig" cx="0.5" cy="0.5" r="0.75">
+      <stop offset="0.55" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.55"/>
+    </radialGradient>
+    <linearGradient id="rail" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0"/>
+      <stop offset="0.3" stop-color="#22d3ee" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#a855f7" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="title" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#a5f3fc"/>
+      <stop offset="0.5" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#c084fc"/>
+    </linearGradient>
+    <linearGradient id="ship" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a5f3fc"/>
+      <stop offset="0.5" stop-color="#22d3ee"/>
+      <stop offset="1" stop-color="#0e7490"/>
+    </linearGradient>
+    <linearGradient id="gate" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#7f1d1d"/>
+      <stop offset="0.5" stop-color="#fb7185"/>
+      <stop offset="1" stop-color="#7f1d1d"/>
+    </linearGradient>
+    <linearGradient id="thruster" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#22d3ee" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#22d3ee" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="orb">
+      <stop offset="0" stop-color="#fef9c3"/>
+      <stop offset="0.5" stop-color="#facc15"/>
+      <stop offset="1" stop-color="#ca8a04"/>
+    </radialGradient>
+    <clipPath id="gateClip">
+      <rect x="210" y="512" width="120" height="58" rx="10"/>
+    </clipPath>
+  </defs>
+
+  <rect width="540" height="960" fill="url(#bg)"/>
+  <ellipse cx="270" cy="170" rx="360" ry="260" fill="url(#glow)"/>
+
+  <g stroke="#6366f1" stroke-opacity="0.14" stroke-width="1">
+    <line x1="0" y1="300" x2="540" y2="300"/>
+    <line x1="0" y1="340" x2="540" y2="340"/>
+    <line x1="0" y1="388" x2="540" y2="388"/>
+    <line x1="0" y1="444" x2="540" y2="444"/>
+    <line x1="0" y1="510" x2="540" y2="510"/>
+    <line x1="0" y1="586" x2="540" y2="586"/>
+    <line x1="0" y1="674" x2="540" y2="674"/>
+    <line x1="0" y1="776" x2="540" y2="776"/>
+    <line x1="0" y1="894" x2="540" y2="894"/>
+  </g>
+
+  <line x1="189" y1="250" x2="189" y2="960" stroke="url(#rail)" stroke-width="3"/>
+  <line x1="351" y1="250" x2="351" y2="960" stroke="url(#rail)" stroke-width="3"/>
+
+  <g>
+    <rect x="210" y="512" width="120" height="58" rx="10" fill="url(#gate)"/>
+    <g clip-path="url(#gateClip)" stroke="#ffe4e6" stroke-opacity="0.55" stroke-width="8">
+      <line x1="196" y1="586" x2="254" y2="500"/>
+      <line x1="222" y1="586" x2="280" y2="500"/>
+      <line x1="248" y1="586" x2="306" y2="500"/>
+      <line x1="274" y1="586" x2="332" y2="500"/>
+      <line x1="300" y1="586" x2="358" y2="500"/>
+    </g>
+  </g>
+
+  <g>
+    <circle cx="108" cy="700" r="30" fill="#facc15" opacity="0.18"/>
+    <circle cx="108" cy="700" r="22" fill="url(#orb)"/>
+    <circle cx="108" cy="700" r="5" fill="#713f12"/>
+  </g>
+
+  <g>
+    <path d="M260 812 L280 812 L270 884 Z" fill="url(#thruster)"/>
+    <rect x="244" y="752" width="52" height="66" rx="16" fill="url(#ship)"/>
+    <rect x="263" y="762" width="14" height="18" rx="7" fill="#ffffff" fill-opacity="0.85"/>
+  </g>
+
+  <g fill="#22d3ee">
+    <circle cx="196" cy="676" r="3" opacity="0.7"/>
+    <circle cx="342" cy="632" r="2.5" opacity="0.55"/>
+    <circle cx="160" cy="560" r="2" opacity="0.5"/>
+  </g>
+  <circle cx="330" cy="720" r="2.5" fill="#facc15" opacity="0.7"/>
+
+  <rect width="540" height="960" fill="url(#vig)"/>
+
+  <text x="270" y="126" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="62" font-weight="900" letter-spacing="8" fill="url(#title)">NEON</text>
+  <text x="270" y="190" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="62" font-weight="900" letter-spacing="8" fill="url(#title)">RUNNER</text>
+  <text x="270" y="228" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="16" font-weight="600" letter-spacing="3" fill="#94a3b8">DODGE THE GATES · GRAB THE ORBS</text>
+  <text x="270" y="916" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="600" letter-spacing="3" fill="#64748b">3 LANES · ENDLESS SPEED</text>
+</svg>

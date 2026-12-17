@@ -10,15 +10,16 @@ const MAX_AGE_MS = 48 * 60 * 60 * 1000;
 
 type LocalEntry = { id: string; at: number };
 
-export function loadLocalSeen(now = Date.now()): Set<string> {
+export function loadLocalSeenMap(now = Date.now()): Map<string, number> {
+  const seen = new Map<string, number>();
+
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return new Set();
+    if (!raw) return seen;
 
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return new Set();
+    if (!Array.isArray(parsed)) return seen;
 
-    const seen = new Set<string>();
     for (const entry of parsed as LocalEntry[]) {
       if (
         entry &&
@@ -26,13 +27,18 @@ export function loadLocalSeen(now = Date.now()): Set<string> {
         typeof entry.at === "number" &&
         now - entry.at <= MAX_AGE_MS
       ) {
-        seen.add(entry.id);
+        const previous = seen.get(entry.id) ?? 0;
+        if (entry.at > previous) seen.set(entry.id, entry.at);
       }
     }
     return seen;
   } catch {
-    return new Set();
+    return seen;
   }
+}
+
+export function loadLocalSeen(now = Date.now()): Set<string> {
+  return new Set(loadLocalSeenMap(now).keys());
 }
 
 export function saveLocalSeen(ids: string[], now = Date.now()): void {

@@ -92,7 +92,9 @@ export const FORGEVYN_RULES = [
       "Call list_games before update_game to find the correct gameId UUID (for example, Neon Drift).",
       "deploy_game uses the AI-provided title and always creates a draft game; it never publishes.",
       "Publish or unpublish games from Studio → Game Library, not from the MCP tools.",
-      "update_game changes title, description and/or code and increments the version.",
+      "update_game saves code and metadata changes as a pending update; the live game is unchanged until the developer publishes it from Studio → Game Library.",
+      "One pending update exists per game: a new update_game call replaces it. Thumbnails still apply immediately.",
+      "get_game returns the live code and pendingCode so you can keep improving the pending version before it is published.",
       "Banned games are locked: they cannot be updated, republished, re-uploaded or deleted by the developer.",
     ],
   },
@@ -157,8 +159,8 @@ export const FORGEVYN_WORKFLOW = [
   "3. Build a self-contained 9:16 HTML game from that starting point, keeping the ForgeVynMini engine inline.",
   "4. Call deploy_game with a title and code — the game is created as draft.",
   "5. Call list_games to find the gameId when you need to revise a game.",
-  "6. Call get_game with the gameId to fetch its current HTML, improve it, then call update_game with the gameId and replacement code.",
-  "7. Ask the developer to publish the draft in Studio → Game Library.",
+  "6. Call get_game with the gameId to fetch its live HTML (and pendingCode if one exists), improve it, then call update_game with the gameId and replacement code. The change is saved as a pending update.",
+  "7. Ask the developer to publish the draft or pending update in Studio → Game Library.",
 ] as const;
 
 export const HOST_AD_HOOKS = [
@@ -247,7 +249,7 @@ export const MCP_TOOLS = [
   {
     name: "list_games",
     description:
-      "Lists the authenticated developer's own games with id, title, status, version, storage bytes and updated time. Use this to find a gameId before update_game.",
+      "Lists the authenticated developer's own games with id, title, status, version, storage bytes, updated time, hasPendingUpdate and pendingVersion. Use this to find a gameId before update_game.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -285,7 +287,7 @@ export const MCP_TOOLS = [
   {
     name: "get_game",
     description:
-      "Returns one of the authenticated developer's games with its full HTML source, title, description, status, version, hashtags and template. URL-hosted games return their stored HTML snapshot when available (codeResolved + sourceUrl); otherwise they return the URL. Use it before update_game so an upgrade preserves the existing gameplay.",
+      "Returns one of the authenticated developer's games with its full HTML source, title, description, status, version, hashtags and template. When an AI update is waiting, also returns pendingCode and pending metadata so you can keep improving it. URL-hosted games return their stored HTML snapshot when available (codeResolved + sourceUrl); otherwise they return the URL. Use it before update_game so an upgrade preserves the existing gameplay.",
     inputSchema: {
       type: "object",
       required: ["gameId"],
@@ -349,7 +351,7 @@ export const MCP_TOOLS = [
   {
     name: "update_game",
     description:
-      "Updates one of the developer's existing games: title, description and/or HTML bundle. Increments the game version and reconciles storage usage.",
+      "Saves an AI change to one of the developer's games as a pending update: code, title, description, hashtags and template are staged in game_pending_updates and the live game is unchanged until the developer publishes it from Studio → Game Library. One pending update per game; a new call replaces it. Thumbnails apply immediately. Validates ownership, banned state, bundle rules and the 5 GB quota, and does not upload the bundle to Storage until publish.",
     inputSchema: {
       type: "object",
       required: ["gameId"],

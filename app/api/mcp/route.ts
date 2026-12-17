@@ -39,6 +39,36 @@ type McpAuth = {
 
 type ToolArgs = Record<string, unknown>;
 
+type PendingRow = {
+  code?: string | null;
+  title?: string | null;
+  description?: string | null;
+  hashtags?: string[] | null;
+  template_slug?: string | null;
+  version?: number | null;
+  updated_at?: string | null;
+};
+
+function isMissingPendingTable(
+  error: { code?: string; message?: string } | null,
+): boolean {
+  if (!error) return false;
+
+  return (
+    error.code === "42P01" ||
+    error.code === "PGRST205" ||
+    /game_pending_updates/i.test(error.message ?? "")
+  );
+}
+
+function firstPending(value: unknown): PendingRow | null {
+  if (Array.isArray(value)) {
+    return (value[0] as PendingRow | undefined) ?? null;
+  }
+
+  return value && typeof value === "object" ? (value as PendingRow) : null;
+}
+
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -324,25 +354,53 @@ async function handleListGames(auth: McpAuth): Promise<unknown> {
   // Resolve by the authenticated user id (not the raw token), so personal
   // tokens and OAuth tokens both work.
   const admin = getAdminSupabase();
+  const base = "id, title, status, version, storage_bytes, updated_at";
 
-  const { data, error } = await admin
+  let rows: Array<Record<string, unknown>> = [];
+  let error: { code?: string; message?: string } | null = null;
+
+  const withPending = await admin
     .from("games")
-    .select("id, title, status, version, storage_bytes, updated_at")
+    .select(`${base}, game_pending_updates(version, updated_at)`)
     .eq("creator_id", auth.userId)
     .order("updated_at", { ascending: false });
+
+  if (withPending.error && isMissingPendingTable(withPending.error)) {
+    // The pending-updates migration has not been applied yet.
+    const plain = await admin
+      .from("games")
+      .select(base)
+      .eq("creator_id", auth.userId)
+      .order("updated_at", { ascending: false });
+
+    rows = (plain.data ?? []) as Array<Record<string, unknown>>;
+    error = plain.error;
+  } else {
+    rows = (withPending.data ?? []) as Array<Record<string, unknown>>;
+    error = withPending.error;
+  }
 
   if (error) {
     throw new ToolError("Could not list your games.", -32003);
   }
 
-  return (data ?? []).map((row) => ({
-    id: row.id,
-    title: row.title,
-    status: row.status,
-    version: num(row.version, 1),
-    storageBytes: num(row.storage_bytes),
-    updatedAt: row.updated_at,
-  }));
+  return rows.map((row) => {
+    const pending = firstPending(row.game_pending_updates);
+    const pendingVersion = pending
+      ? Number(pending.version ?? 0) || null
+      : null;
+
+    return {
+      id: row.id,
+      title: row.title,
+      status: row.status,
+      version: num(row.version, 1),
+      storageBytes: num(row.storage_bytes),
+      updatedAt: row.updated_at,
+      hasPendingUpdate: Boolean(pending),
+      pendingVersion,
+    };
+  });
 }
 
 async function handleGetGame(auth: McpAuth, args: ToolArgs): Promise<unknown> {
@@ -377,6 +435,14 @@ async function handleGetGame(auth: McpAuth, args: ToolArgs): Promise<unknown> {
       ? data.source_code
       : null;
 
+  const { data: pendingData } = await admin
+    .from("game_pending_updates")
+    .select("code, title, description, hashtags, template_slug, version, updated_at")
+    .eq("game_id", gameId)
+    .maybeSingle();
+
+  const pending = (pendingData ?? null) as PendingRow | null;
+
   return {
     id: data.id,
     title: data.title,
@@ -389,6 +455,20 @@ async function handleGetGame(auth: McpAuth, args: ToolArgs): Promise<unknown> {
     sourceUrl,
     codeResolved: Boolean(sourceUrl && sourceSnapshot),
     code: sourceUrl ? (sourceSnapshot ?? storedCode) : storedCode,
+    hasPendingUpdate: Boolean(pending),
+    pendingVersion: pending ? Number(pending.version ?? 0) || null : null,
+    pendingCode: pending?.code ?? null,
+    pending: pending
+      ? {
+          code: pending.code ?? "",
+          title: pending.title ?? null,
+          description: pending.description ?? null,
+          hashtags: Array.isArray(pending.hashtags) ? pending.hashtags : [],
+          template: pending.template_slug ?? null,
+          version: num(pending.version, num(data.version, 1) + 1),
+          updatedAt: pending.updated_at ?? null,
+        }
+      : null,
   };
 }
 
@@ -475,7 +555,7 @@ async function handleUpdate(
   const { data: game, error: gameError } = await admin
     .from("games")
     .select(
-      "id, creator_id, title, description, game_code, bundle_path, storage_bytes, version, status",
+      "id, creator_id, title, description, game_code, version, status, template_slug",
     )
     .eq("id", gameId)
     .eq("creator_id", auth.userId)
@@ -494,83 +574,136 @@ async function handleUpdate(
 
   const code = rawCode === undefined ? undefined : validateBundle(rawCode);
   const thumbnail = readThumbnail(args);
-  const oldBytes = num(game.storage_bytes);
-  const newBytes =
-    (code === undefined ? oldBytes : new TextEncoder().encode(code).byteLength) +
-    (thumbnail ? new TextEncoder().encode(thumbnail).byteLength : 0);
-  const delta = newBytes - oldBytes;
-  const quota = await loadQuota(auth.userId);
+  const hashtags = readHashtags(args);
+  const template = isStarterTemplateId(args.template) ? args.template : undefined;
 
-  if (quota.used + delta > quota.limit) {
+  const writesPending =
+    code !== undefined ||
+    title !== undefined ||
+    description !== undefined ||
+    hashtags !== undefined ||
+    template !== undefined;
+
+  if (!writesPending && !thumbnail) {
     throw new ToolError(
-      `Storage limit exceeded. ${quota.remaining} bytes remaining of ${quota.limit}.`,
-      -32004,
+      "Nothing to update. Pass code, title, description, hashtags, template or thumbnail.",
     );
   }
 
-  let bundlePath = String(game.bundle_path ?? "");
+  let existing: PendingRow | null = null;
 
-  if (code !== undefined) {
-    bundlePath = bundlePath || `${auth.userId}/${gameId}/index.html`;
+  if (writesPending) {
+    const { data: pendingData, error: pendingReadError } = await admin
+      .from("game_pending_updates")
+      .select("code, title, description, hashtags, template_slug, version")
+      .eq("game_id", gameId)
+      .maybeSingle();
 
-    const { error: uploadError } = await admin.storage
-      .from(FORGEVYN_BUCKET)
-      .upload(bundlePath, code, {
-        contentType: "text/html; charset=utf-8",
-        upsert: true,
-      });
-
-    if (uploadError) {
+    if (pendingReadError && isMissingPendingTable(pendingReadError)) {
       throw new ToolError(
-        `Could not store the updated bundle: ${uploadError.message}`,
+        "Pending updates aren't set up yet. Run supabase/pending-updates.sql in the Supabase SQL editor.",
+        -32003,
+      );
+    }
+
+    if (pendingReadError) {
+      throw new ToolError("Could not load the pending update.", -32003);
+    }
+
+    existing = (pendingData ?? null) as PendingRow | null;
+  }
+
+  let pendingVersion: number | null = existing
+    ? num(existing.version, num(game.version, 1) + 1)
+    : null;
+  let remainingBytes: number | null = null;
+
+  if (writesPending) {
+    const nextCode = code ?? existing?.code ?? String(game.game_code ?? "");
+    const nextTitle = title ?? existing?.title ?? null;
+    const nextDescription = description ?? existing?.description ?? null;
+    const nextHashtags = hashtags ?? existing?.hashtags ?? null;
+    const nextTemplate =
+      template ??
+      (code !== undefined
+        ? inferTemplateSlug(code)
+        : (existing?.template_slug ?? null));
+    const nextVersion = existing
+      ? num(existing.version, num(game.version, 1) + 1)
+      : num(game.version, 1) + 1;
+
+    const previousPendingBytes = existing?.code
+      ? new TextEncoder().encode(existing.code).byteLength
+      : 0;
+    const nextPendingBytes = new TextEncoder().encode(nextCode).byteLength;
+    const pendingDelta = nextPendingBytes - previousPendingBytes;
+
+    const quota = await loadQuota(auth.userId);
+
+    if (quota.used + pendingDelta > quota.limit) {
+      throw new ToolError(
+        `Storage limit exceeded. ${quota.remaining} bytes remaining of ${quota.limit}.`,
+        -32004,
+      );
+    }
+
+    remainingBytes = Math.max(quota.limit - (quota.used + pendingDelta), 0);
+
+    // The bundle stays out of Storage until the developer publishes the
+    // pending update from Studio.
+    const { error: pendingError } = await admin
+      .from("game_pending_updates")
+      .upsert(
+        {
+          game_id: gameId,
+          code: nextCode,
+          title: nextTitle,
+          description: nextDescription,
+          hashtags: nextHashtags,
+          template_slug: nextTemplate,
+          version: nextVersion,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "game_id" },
+      );
+
+    if (pendingError) {
+      throw new ToolError(
+        `Could not save the pending update: ${pendingError.message}`,
+        -32003,
+      );
+    }
+
+    pendingVersion = nextVersion;
+  }
+
+  // Thumbnails are live assets, not part of the pending code update.
+  if (thumbnail) {
+    const { error: thumbnailError } = await admin
+      .from("games")
+      .update({ thumbnail_url: thumbnail })
+      .eq("id", gameId)
+      .eq("creator_id", auth.userId);
+
+    if (thumbnailError) {
+      throw new ToolError(
+        `Could not save the thumbnail: ${thumbnailError.message}`,
         -32003,
       );
     }
   }
 
-  const nextVersion = num(game.version, 0) + 1;
-  const nextTemplate = isStarterTemplateId(args.template)
-    ? args.template
-    : code !== undefined
-      ? inferTemplateSlug(code)
-      : null;
-  const nextHashtags = readHashtags(args);
-
-  const { error: updateError } = await admin
-    .from("games")
-    .update({
-      title: title ?? game.title,
-      description: description ?? game.description,
-      game_code: code ?? game.game_code,
-      bundle_path: bundlePath,
-      version: nextVersion,
-      ...(nextTemplate ? { template_slug: nextTemplate } : {}),
-      ...(nextHashtags !== undefined ? { hashtags: nextHashtags } : {}),
-      ...(thumbnail ? { thumbnail_url: thumbnail } : {}),
-    })
-    .eq("id", gameId)
-    .eq("creator_id", auth.userId);
-
-  if (updateError) {
-    if (code !== undefined && String(game.game_code ?? "")) {
-      await admin.storage
-        .from(FORGEVYN_BUCKET)
-        .upload(bundlePath, String(game.game_code), {
-          contentType: "text/html; charset=utf-8",
-          upsert: true,
-        });
-    }
-
-    throw new ToolError(`Could not update the game: ${updateError.message}`, -32003);
+  if (remainingBytes === null) {
+    remainingBytes = (await loadQuota(auth.userId)).remaining;
   }
-
-  const after = await loadQuota(auth.userId);
 
   return {
     gameId,
     feedUrl: feedUrl(origin, gameId),
-    remainingBytes: after.remaining,
-    version: nextVersion,
+    remainingBytes,
+    pending: writesPending,
+    pendingVersion,
+    version: num(game.version, 1),
   };
 }
 

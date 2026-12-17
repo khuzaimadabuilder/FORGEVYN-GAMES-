@@ -17,6 +17,7 @@ import {
   Bookmark,
   CheckCircle2,
   Copy,
+  EyeOff,
   Flag,
   Gamepad2,
   Heart,
@@ -24,6 +25,7 @@ import {
   MessageSquare,
   MoreHorizontal,
   Play,
+  RefreshCw,
   RotateCcw,
   Share2,
   UserRound,
@@ -48,9 +50,15 @@ import {
   FORGEVYN_REPORT_REASONS,
   type ForgeVynReportReason,
 } from "@/lib/mcp/spec";
-import { loadFeed, recordFeedViews } from "@/lib/feed/client";
+import {
+  loadFeed,
+  recordFeedViews,
+  trackFeedEvent,
+  type FeedEventType,
+} from "@/lib/feed/client";
 import { saveLocalSeen } from "@/lib/feed/history";
-import type { FeedCandidate } from "@/lib/feed/ranking";
+import type { FeedCandidate, ViewerInteraction } from "@/lib/feed/ranking";
+import { getFeedSessionId } from "@/lib/feed/signals";
 
 /**
  * Discovery Feed
@@ -168,6 +176,9 @@ export default function FeedPage() {
   const [activeGame, setActiveGame] = useState<FeedGame | null>(null);
   const [reportGame, setReportGame] = useState<FeedGame | null>(null);
   const [commentsGame, setCommentsGame] = useState<FeedGame | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [pullDistance, setPullDistance] = useState(0);
+  const [pullActive, setPullActive] = useState(false);
 
   const [reactions, setReactions] = useState<ReactionSets | null>(null);
   const [pending, setPending] = useState<Record<string, boolean>>({});
@@ -181,6 +192,32 @@ export default function FeedPage() {
   const seenRef = useRef<Set<string>>(new Set());
   const pendingViewsRef = useRef<Set<string>>(new Set());
   const viewTimerRef = useRef<number | null>(null);
+
+  const gamesRef = useRef<FeedGame[]>([]);
+  const refreshSeedRef = useRef<string>("");
+  const refreshCountRef = useRef(0);
+  const sessionIdRef = useRef<string>("");
+  const sessionSeenRef = useRef<Set<string>>(new Set());
+  const sessionInteractionsRef = useRef<ViewerInteraction[]>([]);
+  const refreshingRef = useRef(false);
+  const pullRef = useRef(0);
+  const resetScrollRef = useRef(false);
+
+  useEffect(() => {
+    gamesRef.current = games;
+  }, [games]);
+
+  // After a pull-to-refresh re-rank, always land back on the new first card
+  // once React has committed the fresh order (scroll anchoring can otherwise
+  // keep the old card offset).
+  useEffect(() => {
+    if (!resetScrollRef.current) return;
+    resetScrollRef.current = false;
+
+    const element = scrollRef.current;
+    if (element) element.scrollTop = 0;
+    setActiveIndex(0);
+  }, [games]);
 
   const flushViews = useCallback(() => {
     if (viewTimerRef.current !== null) {
@@ -199,46 +236,108 @@ export default function FeedPage() {
     });
   }, [userId]);
 
-  // Ranking happens once per load/sign-in: likes, saves, hold time, reports and
-  // recent history are combined into the final order before cards render.
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  // Ranking runs on every load / pull-to-refresh. Interactions (dwell, skips,
+  // opens, play time, likes, saves, comments, shares, hides), country + locale
+  // and recent history are combined into a fresh order using a new refresh seed.
+  const load = useCallback(
+    async (options?: { refresh?: boolean }) => {
+      const refresh = Boolean(options?.refresh);
 
-    try {
-      const result = await loadFeed(userId);
-      setGames(result.games);
-      setReactions(
-        userId
-          ? {
-              userId,
-              liked: new Set(result.likedIds),
-              saved: new Set(result.savedIds),
-            }
-          : null,
-      );
-      seenRef.current = new Set(result.seenIds);
-
-      const params = new URLSearchParams(window.location.search);
-
-      // Search results open the feed scrolled to the selected game.
-      const startId = params.get("start");
-      if (startId && result.games.some((game) => game.id === startId)) {
-        startIdRef.current = startId;
+      if (!refresh) {
+        setLoading(true);
+        setError(null);
       }
 
-      // feedUrl from the MCP deploy/update tools opens the game directly.
-      const gameId = params.get("game");
-      const linked = gameId ? result.games.find((game) => game.id === gameId) : null;
-      if (linked) setActiveGame(linked);
-    } catch (loadError) {
-      setError(
-        loadError instanceof Error ? loadError.message : "Could not load the feed.",
-      );
+      if (!refreshSeedRef.current) {
+        refreshSeedRef.current =
+          typeof crypto !== "undefined" && "randomUUID" in crypto
+            ? crypto.randomUUID()
+            : `seed-${Date.now().toString(36)}`;
+      }
+
+      if (!sessionIdRef.current) {
+        sessionIdRef.current = getFeedSessionId();
+      }
+
+      const seed = refresh
+        ? `${refreshSeedRef.current}:${++refreshCountRef.current}`
+        : refreshSeedRef.current;
+
+      try {
+        const result = await loadFeed(userId, {
+          refreshSeed: seed,
+          sessionId: sessionIdRef.current,
+          sessionSeenIds: refresh ? [...sessionSeenRef.current] : [],
+          sessionInteractions: [...sessionInteractionsRef.current],
+          source: refresh ? "refresh" : "initial",
+        });
+
+        gamesRef.current = result.games;
+        setGames(result.games);
+        setReactions(
+          userId
+            ? {
+                userId,
+                liked: new Set(result.likedIds),
+                saved: new Set(result.savedIds),
+              }
+            : null,
+        );
+        seenRef.current = new Set(result.seenIds);
+
+        if (refresh) {
+          sessionSeenRef.current = new Set();
+          sessionInteractionsRef.current = [];
+          resetScrollRef.current = true;
+          setActiveIndex(0);
+        }
+
+        const params = new URLSearchParams(window.location.search);
+
+        // Search results open the feed scrolled to the selected game.
+        const startId = params.get("start");
+        if (startId && result.games.some((game) => game.id === startId)) {
+          startIdRef.current = startId;
+        }
+
+        // feedUrl from the MCP deploy/update tools opens the game directly.
+        const gameId = params.get("game");
+        const linked = gameId
+          ? result.games.find((game) => game.id === gameId)
+          : null;
+        if (linked && !refresh) setActiveGame(linked);
+      } catch (loadError) {
+        if (!refresh) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Could not load the feed.",
+          );
+        }
+      } finally {
+        if (!refresh) setLoading(false);
+      }
+    },
+    [userId],
+  );
+
+  const refreshFeed = useCallback(async () => {
+    if (refreshingRef.current) return;
+
+    refreshingRef.current = true;
+    setRefreshing(true);
+    flushViews();
+
+    try {
+      await load({ refresh: true });
     } finally {
-      setLoading(false);
+      refreshingRef.current = false;
+      setRefreshing(false);
+      pullRef.current = 0;
+      setPullDistance(0);
+      setPullActive(false);
     }
-  }, [userId]);
+  }, [flushViews, load]);
 
   useEffect(() => {
     // Defer the initial fetch so the effect body never sets state synchronously.
@@ -262,6 +361,8 @@ export default function FeedPage() {
 
   const markSeen = useCallback(
     (gameId: string) => {
+      sessionSeenRef.current.add(gameId);
+
       if (seenRef.current.has(gameId)) return;
 
       seenRef.current.add(gameId);
@@ -274,6 +375,50 @@ export default function FeedPage() {
       }, 4000);
     },
     [flushViews],
+  );
+
+  const trackInteraction = useCallback(
+    (game: FeedGame, type: FeedEventType, value?: number) => {
+      if (!sessionIdRef.current) {
+        sessionIdRef.current = getFeedSessionId();
+      }
+
+      const kind: ViewerInteraction["kind"] =
+        type === "play_time" ? "play" : type;
+      const interaction: ViewerInteraction = {
+        gameId: game.id,
+        kind,
+        at: Date.now(),
+        value,
+        tags: game.hashtags,
+        template: game.template_slug,
+        creatorId: game.creator_id,
+      };
+
+      sessionInteractionsRef.current.push(interaction);
+      if (sessionInteractionsRef.current.length > 120) {
+        sessionInteractionsRef.current.shift();
+      }
+
+      const position = gamesRef.current.findIndex((item) => item.id === game.id);
+
+      trackFeedEvent({
+        userId,
+        gameId: game.id,
+        gameMeta: {
+          tags: game.hashtags,
+          template: game.template_slug,
+          creatorId: game.creator_id,
+        },
+        type,
+        value,
+        rankPosition: position >= 0 ? position : undefined,
+        sessionId: sessionIdRef.current,
+        refreshSeed: refreshSeedRef.current,
+        source: "feed",
+      });
+    },
+    [userId],
   );
 
   // Used by the retry buttons (event handlers may set state directly).
@@ -338,6 +483,15 @@ export default function FeedPage() {
         current.map((game) => applyCountDelta(game, kind, -delta)),
       );
       showToast(reactionErrorMessage(requestError), "error");
+    } else {
+      const game = gamesRef.current.find((item) => item.id === gameId);
+      if (game) {
+        if (kind === "liked") {
+          trackInteraction(game, wasActive ? "unlike" : "like");
+        } else {
+          trackInteraction(game, wasActive ? "unsave" : "save");
+        }
+      }
     }
 
     setPending((current) => {
@@ -345,6 +499,60 @@ export default function FeedPage() {
       delete next[pendingKey];
       return next;
     });
+  }
+
+  function handlePlay(game: FeedGame) {
+    trackInteraction(game, "open");
+    setActiveGame(game);
+  }
+
+  function handlePlayTime(game: FeedGame, seconds: number) {
+    if (seconds > 0) trackInteraction(game, "play_time", seconds);
+  }
+
+  function handleComplete(game: FeedGame) {
+    trackInteraction(game, "complete");
+  }
+
+  function handleNotInterested(game: FeedGame) {
+    trackInteraction(game, "not_interested");
+    gamesRef.current = gamesRef.current.filter((item) => item.id !== game.id);
+    setGames((current) => current.filter((item) => item.id !== game.id));
+    showToast("Got it — we'll show fewer games like this.", "success");
+  }
+
+  function handleHideCreator(game: FeedGame) {
+    trackInteraction(game, "hide_creator");
+    gamesRef.current = gamesRef.current.filter(
+      (item) => item.creator_id !== game.creator_id,
+    );
+    setGames((current) =>
+      current.filter((item) => item.creator_id !== game.creator_id),
+    );
+    showToast(
+      game.creator_username
+        ? `Hidden — you'll see fewer games from @${game.creator_username}.`
+        : "Hidden — you'll see fewer games from this creator.",
+      "success",
+    );
+  }
+
+  function handleCardDwell(game: FeedGame, ms: number, opened: boolean) {
+    const dwell = Math.max(0, Math.min(600000, Math.round(ms)));
+    if (dwell >= 400) trackInteraction(game, "impression", dwell);
+    if (!opened && dwell < 1200) trackInteraction(game, "skip", dwell);
+  }
+
+  function handleComment(game: FeedGame) {
+    trackInteraction(game, "comment");
+  }
+
+  function handleShare(game: FeedGame) {
+    trackInteraction(game, "share");
+  }
+
+  function handleReported(game: FeedGame) {
+    trackInteraction(game, "report");
   }
 
   // Lock page scroll while the player modal is open.
@@ -443,6 +651,129 @@ export default function FeedPage() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [activeGame, reportGame, loading]);
 
+  // Pull-to-refresh: a downward drag from the very top (or an upward wheel
+  // overscroll on desktop) refreshes the ranked feed. Normal vertical swipes
+  // between cards keep their snap navigation.
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element || loading || games.length === 0) return;
+    if (activeGame || reportGame || commentsGame) return;
+
+    const THRESHOLD = 72;
+    const MAX_PULL = 124;
+
+    let touchStartY: number | null = null;
+    let pulling = false;
+    let wheelAccum = 0;
+    let wheelResetTimer: number | null = null;
+
+    const setPull = (value: number) => {
+      pullRef.current = value;
+      setPullDistance(value);
+    };
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (refreshingRef.current || event.touches.length !== 1) {
+        touchStartY = null;
+        return;
+      }
+
+      touchStartY = element.scrollTop <= 0 ? event.touches[0].clientY : null;
+      pulling = false;
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (touchStartY === null || event.touches.length !== 1) return;
+
+      if (element.scrollTop > 0) {
+        touchStartY = null;
+        if (pulling) {
+          pulling = false;
+          setPullActive(false);
+          setPull(0);
+        }
+        return;
+      }
+
+      const delta = event.touches[0].clientY - touchStartY;
+
+      if (delta <= 0) {
+        if (pulling) {
+          pulling = false;
+          setPullActive(false);
+          setPull(0);
+        }
+        return;
+      }
+
+      if (delta > 6) {
+        pulling = true;
+        setPullActive(true);
+        if (event.cancelable) event.preventDefault();
+        const damped = Math.min(MAX_PULL, Math.pow(delta, 0.86) * 1.05);
+        setPull(damped);
+      }
+    };
+
+    const finishTouch = () => {
+      if (touchStartY === null) return;
+      touchStartY = null;
+
+      const shouldRefresh = pulling && pullRef.current >= THRESHOLD && !refreshingRef.current;
+      pulling = false;
+      setPullActive(false);
+
+      if (shouldRefresh) {
+        if (typeof navigator !== "undefined" && "vibrate" in navigator) {
+          try {
+            navigator.vibrate(12);
+          } catch {
+            // Vibration is optional.
+          }
+        }
+        void refreshFeed();
+      } else {
+        setPull(0);
+      }
+    };
+
+    const onWheel = (event: WheelEvent) => {
+      if (refreshingRef.current) return;
+
+      if (element.scrollTop > 0 || event.deltaY >= 0) {
+        wheelAccum = 0;
+        return;
+      }
+
+      wheelAccum += -event.deltaY;
+
+      if (wheelResetTimer !== null) window.clearTimeout(wheelResetTimer);
+      wheelResetTimer = window.setTimeout(() => {
+        wheelAccum = 0;
+      }, 350);
+
+      if (wheelAccum > 140) {
+        wheelAccum = 0;
+        void refreshFeed();
+      }
+    };
+
+    element.addEventListener("touchstart", onTouchStart, { passive: true });
+    element.addEventListener("touchmove", onTouchMove, { passive: false });
+    element.addEventListener("touchend", finishTouch, { passive: true });
+    element.addEventListener("touchcancel", finishTouch, { passive: true });
+    element.addEventListener("wheel", onWheel, { passive: true });
+
+    return () => {
+      element.removeEventListener("touchstart", onTouchStart);
+      element.removeEventListener("touchmove", onTouchMove);
+      element.removeEventListener("touchend", finishTouch);
+      element.removeEventListener("touchcancel", finishTouch);
+      element.removeEventListener("wheel", onWheel);
+      if (wheelResetTimer !== null) window.clearTimeout(wheelResetTimer);
+    };
+  }, [activeGame, commentsGame, games.length, loading, refreshFeed, reportGame]);
+
   // "?start=<id>" from Search scrolls to that game without reordering the feed.
   useEffect(() => {
     const startId = startIdRef.current;
@@ -489,10 +820,38 @@ export default function FeedPage() {
       </h1>
       <h2 className="sr-only">Trending community-made browser games</h2>
 
-      {games.length > 0 && activeIndex === 0 && (
-        <div className="animate-fade-in pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-full border border-white/10 bg-black/45 px-3 py-1 text-[11px] font-medium text-white/80 backdrop-blur">
-          Swipe up · ↑ ↓
+      {(pullDistance > 0 || refreshing) && (
+        <div className="pointer-events-none absolute left-1/2 top-2 z-40 -translate-x-1/2">
+          <div className="flex items-center gap-2 rounded-full border border-white/10 bg-black/75 px-3.5 py-1.5 text-[11px] font-medium text-white/90 shadow-lg backdrop-blur">
+            {refreshing ? (
+              <Loader className="h-3.5 w-3.5 animate-spin text-accent" />
+            ) : (
+              <RefreshCw
+                className="h-3.5 w-3.5 text-accent transition-transform duration-100"
+                style={{
+                  transform: `rotate(${Math.min(180, (pullDistance / 72) * 180)}deg)`,
+                }}
+              />
+            )}
+            {refreshing
+              ? "Refreshing feed…"
+              : pullDistance >= 72
+                ? "Release to refresh"
+                : "Pull down to refresh"}
+          </div>
         </div>
+      )}
+
+      {games.length > 0 && activeIndex === 0 && !refreshing && pullDistance === 0 && (
+        <button
+          type="button"
+          onClick={() => void refreshFeed()}
+          aria-label="Refresh feed"
+          className="animate-fade-in absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-white/10 bg-black/45 px-3 py-1 text-[11px] font-medium text-white/80 backdrop-blur transition-colors hover:bg-black/65 hover:text-white"
+        >
+          <RefreshCw className="h-3 w-3" />
+          Swipe up · Pull down to refresh
+        </button>
       )}
 
       {loading ? (
@@ -510,38 +869,52 @@ export default function FeedPage() {
       ) : (
         <div
           ref={scrollRef}
-          className="h-[calc(100dvh-4rem)] snap-y snap-mandatory overflow-y-auto overscroll-contain sm:h-dvh"
+          className={`h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain sm:h-dvh ${
+            pullActive || pullDistance > 0 || refreshing
+              ? "snap-none"
+              : "snap-y snap-mandatory"
+          }`}
+          style={{ overflowAnchor: "none" }}
           aria-label="Game feed"
         >
-          {games.map((game) => {
-            const liked = likedIds.has(game.id);
-            const saved = savedIds.has(game.id);
-            const likePending = Boolean(pending[`liked:${game.id}`]);
-            const savePending = Boolean(pending[`saved:${game.id}`]);
+          <div
+            className="will-change-transform"
+            style={{ transform: `translateY(${pullDistance}px)` }}
+          >
+            {games.map((game) => {
+              const liked = likedIds.has(game.id);
+              const saved = savedIds.has(game.id);
+              const likePending = Boolean(pending[`liked:${game.id}`]);
+              const savePending = Boolean(pending[`saved:${game.id}`]);
 
-            return (
-              <div
-                key={game.id}
-                className="flex h-full snap-start snap-always items-center justify-center px-3 py-2"
-              >
-                <ShortsCard
-                  game={game}
-                  cardStyle={cardStyle}
-                  liked={liked}
-                  saved={saved}
-                  likeDisabled={Boolean(user) && (!reactionsReady || likePending)}
-                  saveDisabled={Boolean(user) && (!reactionsReady || savePending)}
-                  onPlay={() => setActiveGame(game)}
-                  onLike={() => toggleReaction("liked", game.id)}
-                  onSave={() => toggleReaction("saved", game.id)}
-                  onTag={openTag}
-                  onReport={() => openReport(game)}
-                  onComments={() => setCommentsGame(game)}
-                  onSeen={() => markSeen(game.id)}
-                />
-              </div>
-            );
-          })}
+              return (
+                <div
+                  key={game.id}
+                  className="flex h-full snap-start snap-always items-center justify-center px-3 py-2"
+                >
+                  <ShortsCard
+                    game={game}
+                    cardStyle={cardStyle}
+                    liked={liked}
+                    saved={saved}
+                    likeDisabled={Boolean(user) && (!reactionsReady || likePending)}
+                    saveDisabled={Boolean(user) && (!reactionsReady || savePending)}
+                    onPlay={() => handlePlay(game)}
+                    onLike={() => toggleReaction("liked", game.id)}
+                    onSave={() => toggleReaction("saved", game.id)}
+                    onTag={openTag}
+                    onReport={() => openReport(game)}
+                    onComments={() => setCommentsGame(game)}
+                    onSeen={() => markSeen(game.id)}
+                    onDwell={(ms, opened) => handleCardDwell(game, ms, opened)}
+                    onShare={() => handleShare(game)}
+                    onNotInterested={() => handleNotInterested(game)}
+                    onHideCreator={() => handleHideCreator(game)}
+                  />
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 
@@ -552,6 +925,9 @@ export default function FeedPage() {
           userId={user?.id ?? null}
           onClose={() => setActiveGame(null)}
           onNext={playNextGame}
+          onPlayTime={(seconds) => handlePlayTime(activeGame, seconds)}
+          onComplete={() => handleComplete(activeGame)}
+          onComment={() => handleComment(activeGame)}
         />
       )}
 
@@ -561,6 +937,7 @@ export default function FeedPage() {
           game={reportGame}
           user={user}
           onClose={() => setReportGame(null)}
+          onReported={() => handleReported(reportGame)}
         />
       )}
 
@@ -579,6 +956,7 @@ export default function FeedPage() {
             <GameComments
               gameId={commentsGame.id}
               onClose={() => setCommentsGame(null)}
+              onCommented={() => handleComment(commentsGame)}
             />
           </div>
         </div>
@@ -601,6 +979,10 @@ function ShortsCard({
   onReport,
   onComments,
   onSeen,
+  onDwell,
+  onShare,
+  onNotInterested,
+  onHideCreator,
 }: {
   game: FeedGame;
   cardStyle?: CSSProperties;
@@ -615,6 +997,10 @@ function ShortsCard({
   onReport: () => void;
   onComments: () => void;
   onSeen: () => void;
+  onDwell: (ms: number, opened: boolean) => void;
+  onShare: () => void;
+  onNotInterested: () => void;
+  onHideCreator: () => void;
 }) {
   const cardRef = useRef<HTMLElement | null>(null);
   const seenOnceRef = useRef(false);
@@ -623,6 +1009,16 @@ function ShortsCard({
   const [shareOpen, setShareOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [burstKey, setBurstKey] = useState(0);
+
+  const onSeenRef = useRef(onSeen);
+  const onDwellRef = useRef(onDwell);
+  const openedRef = useRef(false);
+  const visibleSinceRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    onSeenRef.current = onSeen;
+    onDwellRef.current = onDwell;
+  }, [onSeen, onDwell]);
 
   function burstLike() {
     setBurstKey((value) => value + 1);
@@ -642,32 +1038,49 @@ function ShortsCard({
     lastTapRef.current = now;
   }
 
-  // A card counts as seen once it is mostly visible. This feeds anti-repeat
-  // ordering on the next load without reordering cards under the user's finger.
+  // A card counts as seen once it is mostly visible, and the time it stays
+  // mostly visible is reported as a dwell impression (or a skip when short).
   useEffect(() => {
     const node = cardRef.current;
-    if (!node || seenOnceRef.current) return;
+    if (!node) return;
+
+    const flushDwell = () => {
+      if (visibleSinceRef.current === null) return;
+
+      const ms = performance.now() - visibleSinceRef.current;
+      visibleSinceRef.current = null;
+      const opened = openedRef.current;
+      openedRef.current = false;
+
+      if (ms >= 250) onDwellRef.current(ms, opened);
+    };
 
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (
-            entry.isIntersecting &&
-            entry.intersectionRatio >= 0.6 &&
-            !seenOnceRef.current
-          ) {
-            seenOnceRef.current = true;
-            onSeen();
-            observer.disconnect();
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.6) {
+            if (visibleSinceRef.current === null) {
+              visibleSinceRef.current = performance.now();
+            }
+
+            if (!seenOnceRef.current) {
+              seenOnceRef.current = true;
+              onSeenRef.current();
+            }
+          } else if (entry.intersectionRatio < 0.25) {
+            flushDwell();
           }
         }
       },
-      { threshold: [0.6] },
+      { threshold: [0, 0.25, 0.6] },
     );
 
     observer.observe(node);
-    return () => observer.disconnect();
-  }, [onSeen]);
+    return () => {
+      observer.disconnect();
+      flushDwell();
+    };
+  }, []);
 
   return (
     <article
@@ -723,6 +1136,7 @@ function ShortsCard({
                     `${window.location.origin}/g/${game.id}`,
                   );
                   setShareNotice("Link copied");
+                  onShare();
                   window.setTimeout(() => setShareNotice(null), 1800);
                 } catch {
                   // Clipboard can be unavailable on insecure origins.
@@ -732,6 +1146,30 @@ function ShortsCard({
             >
               <Copy className="h-3.5 w-3.5" />
               Copy link
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onNotInterested();
+              }}
+              className="flex w-full items-center gap-2 px-3 py-2.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/5 hover:text-accent"
+            >
+              <EyeOff className="h-3.5 w-3.5" />
+              Not interested
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onHideCreator();
+              }}
+              className="flex w-full items-center gap-2 px-3 py-2.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/5 hover:text-accent"
+            >
+              <UserRound className="h-3.5 w-3.5" />
+              {game.creator_username
+                ? `Hide @${game.creator_username}`
+                : "Hide this creator"}
             </button>
             <button
               type="button"
@@ -750,7 +1188,10 @@ function ShortsCard({
 
       <button
         type="button"
-        onClick={onPlay}
+        onClick={() => {
+          openedRef.current = true;
+          onPlay();
+        }}
         aria-label={`Play ${game.title}`}
         className="absolute left-1/2 top-[34%] flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-accent/90 text-[#04120a] shadow-[0_0_40px_-5px_rgba(34,197,94,0.8)] transition-transform hover:scale-105"
       >
@@ -857,6 +1298,7 @@ function ShortsCard({
         <ShareGameSheet
           game={{ id: game.id, title: game.title }}
           onClose={() => setShareOpen(false)}
+          onShared={onShare}
         />
       )}
     </article>
@@ -944,11 +1386,17 @@ function GamePlayer({
   userId,
   onClose,
   onNext,
+  onPlayTime,
+  onComplete,
+  onComment,
 }: {
   game: FeedGame;
   userId: string | null;
   onClose: () => void;
   onNext: () => void;
+  onPlayTime?: (seconds: number) => void;
+  onComplete?: () => void;
+  onComment?: () => void;
 }) {
   const code = game.game_code.trim();
   const isUrl = /^(https?:)?\/\//i.test(code);
@@ -971,6 +1419,29 @@ function GamePlayer({
   const logCountRef = useRef(0);
   const playSessionRef = useRef<string>(crypto.randomUUID());
   const playSecondsRef = useRef(0);
+  const openedAtRef = useRef(0);
+  const completedRef = useRef(false);
+  const onPlayTimeRef = useRef(onPlayTime);
+  const onCompleteRef = useRef(onComplete);
+
+  useEffect(() => {
+    onPlayTimeRef.current = onPlayTime;
+    onCompleteRef.current = onComplete;
+  }, [onPlayTime, onComplete]);
+
+  // Report real wall-clock play time when the player closes or switches games.
+  useEffect(() => {
+    openedAtRef.current = Date.now();
+
+    return () => {
+      const elapsed = Math.floor((Date.now() - openedAtRef.current) / 1000);
+      const seconds = Math.min(
+        3600,
+        Math.max(playSecondsRef.current, Number.isFinite(elapsed) ? elapsed : 0),
+      );
+      if (seconds > 0) onPlayTimeRef.current?.(seconds);
+    };
+  }, []);
 
   function reloadFrame() {
     setFrameError(null);
@@ -981,6 +1452,8 @@ function GamePlayer({
     logCountRef.current = 0;
     playSessionRef.current = crypto.randomUUID();
     playSecondsRef.current = 0;
+    openedAtRef.current = Date.now();
+    completedRef.current = false;
     setFrameKey((key) => key + 1);
   }
 
@@ -1205,6 +1678,11 @@ function GamePlayer({
           p_session_id: playSessionRef.current,
           p_active_seconds: playSecondsRef.current,
         });
+
+        if (data.type === "GAME_OVER" && !completedRef.current) {
+          completedRef.current = true;
+          onCompleteRef.current?.();
+        }
 
         setSignal({ type: data.type, seconds });
       }
@@ -1432,7 +1910,11 @@ function GamePlayer({
             className="absolute bottom-4 right-0 top-4 z-20 w-full max-w-sm border-l border-white/10 bg-[#0b1220] shadow-2xl sm:right-4 sm:rounded-2xl sm:border"
             onClick={(event) => event.stopPropagation()}
           >
-            <GameComments gameId={game.id} onClose={() => setCommentsOpen(false)} />
+            <GameComments
+              gameId={game.id}
+              onClose={() => setCommentsOpen(false)}
+              onCommented={onComment}
+            />
           </div>
         )}
       </div>
@@ -1444,10 +1926,12 @@ function ReportModal({
   game,
   user,
   onClose,
+  onReported,
 }: {
   game: FeedGame;
   user: User | null;
   onClose: () => void;
+  onReported?: () => void;
 }) {
   const [reason, setReason] = useState<ReportReason | null>(null);
   const [details, setDetails] = useState("");
@@ -1501,6 +1985,7 @@ function ReportModal({
       }
 
       setSent(true);
+      onReported?.();
     } catch {
       setError("Couldn't send the report just now. Please try again.");
     } finally {

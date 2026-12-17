@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 960" width="540" height="960">
+  <defs>
+    <radialGradient id="bg" cx="0.5" cy="0.47" r="0.78">
+      <stop offset="0" stop-color="#120a2e"/>
+      <stop offset="0.55" stop-color="#0a0620"/>
+      <stop offset="1" stop-color="#03020c"/>
+    </radialGradient>
+    <radialGradient id="halo">
+      <stop offset="0" stop-color="#a855f7" stop-opacity="0.4"/>
+      <stop offset="1" stop-color="#a855f7" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="core">
+      <stop offset="0" stop-color="#f5e8ff"/>
+      <stop offset="0.45" stop-color="#c084fc"/>
+      <stop offset="1" stop-color="#581c87" stop-opacity="0.1"/>
+    </radialGradient>
+    <radialGradient id="starGrad">
+      <stop offset="0" stop-color="#fef9c3"/>
+      <stop offset="0.55" stop-color="#fde047"/>
+      <stop offset="1" stop-color="#ca8a04"/>
+    </radialGradient>
+    <linearGradient id="title" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f5e8ff"/>
+      <stop offset="0.55" stop-color="#c084fc"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+    <linearGradient id="ship" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#a5f3fc"/>
+      <stop offset="1" stop-color="#0891b2"/>
+    </linearGradient>
+    <radialGradient id="vig" cx="0.5" cy="0.5" r="0.75">
+      <stop offset="0.55" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.55"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="540" height="960" fill="url(#bg)"/>
+
+  <g fill="#a5f3fc">
+    <circle cx="58" cy="120" r="1.5" opacity="0.5"/>
+    <circle cx="128" cy="72" r="1" opacity="0.35"/>
+    <circle cx="470" cy="140" r="1.5" opacity="0.45"/>
+    <circle cx="500" cy="250" r="1" opacity="0.3"/>
+    <circle cx="40" cy="330" r="1.2" opacity="0.4"/>
+    <circle cx="70" cy="640" r="1.5" opacity="0.35"/>
+    <circle cx="480" cy="700" r="1.2" opacity="0.45"/>
+    <circle cx="420" cy="820" r="1.5" opacity="0.3"/>
+    <circle cx="110" cy="860" r="1" opacity="0.4"/>
+    <circle cx="330" cy="92" r="1.2" opacity="0.4"/>
+    <circle cx="240" cy="160" r="1" opacity="0.3"/>
+    <circle cx="510" cy="480" r="1.2" opacity="0.35"/>
+  </g>
+
+  <circle cx="270" cy="460" r="220" fill="none" stroke="#818cf8" stroke-opacity="0.18" stroke-width="2"/>
+  <circle cx="270" cy="460" r="170" fill="none" stroke="#818cf8" stroke-opacity="0.25" stroke-width="2"/>
+  <circle cx="270" cy="460" r="120" fill="none" stroke="#22d3ee" stroke-opacity="0.45" stroke-width="2"/>
+
+  <g fill="#a5b4fc" opacity="0.3">
+    <circle cx="490" cy="460" r="2"/>
+    <circle cx="270" cy="240" r="2"/>
+    <circle cx="50" cy="460" r="2"/>
+    <circle cx="270" cy="680" r="2"/>
+  </g>
+
+  <circle cx="270" cy="460" r="90" fill="url(#halo)"/>
+  <circle cx="270" cy="460" r="44" fill="url(#core)"/>
+  <circle cx="270" cy="460" r="10" fill="#f5e8ff" opacity="0.9"/>
+
+  <path d="M419.2 378.5 A170 170 0 0 1 429.7 518.3" fill="none" stroke="#fb7185" stroke-width="12" stroke-linecap="round"/>
+  <path d="M422.3 384.4 A170 170 0 0 1 431.9 511.9" fill="none" stroke="#fecdd3" stroke-width="3" stroke-linecap="round"/>
+
+  <g transform="translate(108 608)">
+    <circle r="24" fill="#facc15" opacity="0.16"/>
+    <polygon points="0,-18 4,-4 18,0 4,4 0,18 -4,4 -18,0 -4,-4" fill="url(#starGrad)"/>
+  </g>
+
+  <g transform="translate(270 340)">
+    <ellipse cx="0" cy="6" rx="20" ry="26" fill="#22d3ee" opacity="0.18"/>
+    <path d="M0 -20 L13 12 L0 6 L-13 12 Z" fill="url(#ship)"/>
+    <circle cx="0" cy="-4" r="3.4" fill="#ffffff" fill-opacity="0.9"/>
+  </g>
+
+  <rect width="540" height="960" fill="url(#vig)"/>
+
+  <text x="270" y="112" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="62" font-weight="900" letter-spacing="8" fill="url(#title)">ORBIT</text>
+  <text x="270" y="176" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="62" font-weight="900" letter-spacing="8" fill="url(#title)">TAP</text>
+  <text x="270" y="214" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="600" letter-spacing="2" fill="#94a3b8">HOP RINGS · DODGE ARCS · CATCH STARS</text>
+  <text x="270" y="916" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="600" letter-spacing="3" fill="#64748b">ONE TAP · THREE ORBITS</text>
+</svg>

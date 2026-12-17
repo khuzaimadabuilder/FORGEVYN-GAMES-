@@ -91,11 +91,22 @@ Content-Type: application/json
 
 Tools:
 
-- `list_games` — lists the developer’s own games with `id`, `title`, `status`, `version`, `storageBytes` and `updatedAt`; use it to find a `gameId` before `update_game`.
+- `list_games` — lists the developer’s own games with `id`, `title`, `status`, `version`, `storageBytes`, `updatedAt`, `hasPendingUpdate` and `pendingVersion`; use it to find a `gameId` before `update_game`.
 - `get_forgevyn_spec` — 9:16 rules, starter templates, the inline `ForgeVynMini` engine API/code, host ad hooks, remaining storage quota.
 - `get_template` — returns one complete self-contained 9:16 starter HTML document with the engine inlined. Slugs: `lane-runner`, `tap-arcade`, `shooter-catcher`, `quick-puzzle`.
 - `deploy_game` — validates a self-contained 9:16 HTML bundle, uploads it to Supabase Storage (`game-bundles`), inserts a **draft** row into `public.games`, returns `{ gameId, feedUrl, remainingBytes }`.
-- `update_game` — updates an owned game, reconciles the byte delta against the 5 GB quota and increments `version`. Banned games are locked.
+- `get_game` — returns a game’s live HTML plus `pendingCode` and pending metadata when an AI update is waiting.
+- `update_game` — saves code/metadata changes as a **pending update** (one per game, newest replaces), validates the bundle, ownership, banned state and the 5 GB quota, and does not upload to Storage until the update is published. Thumbnails still apply immediately. Banned games are locked.
+
+### Pending updates
+
+AI changes from `update_game` are staged in `public.game_pending_updates` instead of overwriting the live game. Apply `supabase/pending-updates.sql` in the Supabase SQL editor to create the table, RLS and RPCs.
+
+- The game’s creator can read their own pending row; only security-definer RPCs (and the MCP server with the service-role key) write it.
+- Studio → Game Library shows a **Pending update vN** badge with **Preview update**, **Publish update** and **Discard** actions; drafts also get **Apply update**.
+- `library_publish_update(game_id)` copies the pending code and metadata live, bumps the version, reconciles storage and deletes the pending row. Publishing from Studio first uploads the bundle to `game-bundles` and restores the old bundle if the RPC fails.
+- `library_apply_draft_update(game_id)` only works on drafts and keeps the game unpublished.
+- `library_discard_update(game_id)` deletes the pending row without touching the live game.
 
 ### Starter templates
 
@@ -114,7 +125,7 @@ Every starter is a single self-contained HTML file with no external scripts. `ge
 
 Studio has three main tabs plus a Resources menu:
 
-- **Game Library** — rename titles, upload/remove thumbnails, publish/unpublish, delete; banned games are locked.
+- **Game Library** — rename titles, upload/remove thumbnails, publish/unpublish, delete; pending AI updates show a **Pending update vN** badge with preview, publish, discard and (for drafts) apply actions; banned games are locked.
 - **Earnings** — plays, active play time, the 10,000-plays + 10,000-minutes monetization gate, and the backend-only revenue ledger.
 - **Dev Settings** — developer profile, 5 GB storage quota and MCP tokens.
 - **Resources** → **Starters** and **Rules** — the four playable 9:16 templates, the inlined mini engine, and the full rulebook returned by MCP `get_forgevyn_spec`.
@@ -125,13 +136,17 @@ Game reports include **Fake / Clickbait Thumbnail**. Feed ads appear every six g
 
 The feed only ranks published, non-banned, strict 9:16 games. Ordering is computed from real engagement in `lib/feed/ranking.ts`:
 
-- Active hold time, replays, likes, saves and plays are combined into a quality score; hold time and replays are weighted most heavily.
-- Signed-in viewers get a light boost from their recent likes, saves and high-play-time games/categories/templates. Logged-out and brand-new viewers get a freshness-and-quality blend instead.
-- Every sixth card is a discovery slot for newer or low-play games so new creators get impressions.
-- Recently seen games sink to the bottom using `feed_history` (signed-in) plus local storage (all visitors). Games with repeated spam/clickbait reports are downranked and then filtered entirely at higher counts.
+- **Every interaction is collected** through `record_feed_event()`: impressions with dwell time, short-view skips, opens, play time, completions, likes/unlikes, saves/unsaves, comments, shares, reports, "Not interested" and "Hide creator". Events carry the coarse country code (`cf-ipcountry` / `x-vercel-ip-country`, no IP stored), locale, timezone, device type, session id, rank position and refresh seed.
+- **Engagement + quality**: plays, active hold time, replays, completions and Bayesian-smoothed like/save/comment/share/completion/skip rates. Hold time and replays are weighted most heavily.
+- **Personal interest profile**: likes, saves, comments, shares, play time, opens, long dwells and skips are decayed over 14 days and projected onto hashtags (rarity-weighted TF-IDF), templates and creators; current-session interactions count more. Negative signals (skips, "Not interested", reports) suppress similar games.
+- **Country affinity**: per-country play/completion/like/save/skip rates are compared against global baselines, with a small local-creator bonus. Viewer country/locale are detected server-side in `/api/feed/context` with browser fallbacks.
+- **Freshness, trending and exploration**: new/low-play games get a discovery boost; 7-day play velocity drives trending; a deterministic Gumbel noise keyed by the refresh seed gives softmax-style exploration so every page load or pull-to-refresh produces a fresh ordering anchored to the viewer's data.
+- **Anti-repeat + diversity**: session-seen and recently-seen games sink (with `feed_history` for signed-in viewers plus local storage for everyone); a greedy pass spreads the same creator/template/hashtags apart; every sixth card is a discovery slot. Games with repeated spam/clickbait reports are downranked and then filtered entirely at higher counts.
+- **Pull-to-refresh**: from the very top of the feed, drag down (or overscroll the wheel upward on desktop) to refresh and re-rank using the latest signals. Normal vertical swipes still snap between cards.
+- Logged-out viewers are personalized too: interactions are logged locally in `forgevyn:feed-signals:v1` and merged with the anonymous device id when the server migration is available.
 - `deploy_game` / `update_game` accept an optional `template` slug; it is also inferred from starter-template bundles when omitted.
 
-Apply `supabase/discovery-feed.sql` in the Supabase SQL editor before deploying so the `feed_candidates()` and `record_feed_view()` RPCs exist. The client falls back to a published-games query if that migration is not applied.
+Apply `supabase/discovery-feed.sql` **and** `supabase/feed-algorithm.sql` in the Supabase SQL editor before deploying so `feed_candidates(p_country, p_locale)`, `viewer_feed_signals()`, `record_feed_event()` and `record_feed_view()` exist. The client degrades gracefully to the old RPCs, a published-games query and local-only signals if the migration is not applied.
 
 ### Profiles, Clicks and encrypted chat
 
