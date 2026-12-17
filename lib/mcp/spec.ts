@@ -131,6 +131,8 @@ export const FORGEVYN_RULES = [
       "deploy_game and update_game recheck the quota on the server before saving.",
       "There is no game-count cap; only the byte quota matters.",
       "Thumbnails must match the game.",
+      "AI can generate a thumbnail as SVG code and pass it in the thumbnail argument of deploy_game or update_game. It must show real gameplay elements with the game's actual colors and characters.",
+      "SVG thumbnails cannot contain scripts, event handlers, external URLs or embedded HTML, and must be 50 KB or smaller.",
       "Fake or clickbait thumbnails on low-effort games forfeit ad revenue, block monetization and can be reported.",
       "Players can report thumbnail or clickbait issues with the Fake / Clickbait Thumbnail reason.",
     ],
@@ -335,6 +337,12 @@ export const MCP_TOOLS = [
             "Optional discovery tags, e.g. [\"arcade\",\"runner\"]. Letters, numbers and underscores, max 24 chars each.",
           items: { type: "string", minLength: 1, maxLength: 24 },
         },
+        thumbnail: {
+          type: "string",
+          maxLength: 51200,
+          description:
+            "Optional SVG thumbnail code showing real gameplay. No scripts, event handlers, external URLs or embedded HTML.",
+        },
       },
     },
   },
@@ -371,6 +379,12 @@ export const MCP_TOOLS = [
           description:
             "Optional discovery tags, e.g. [\"arcade\",\"runner\"]. Replaces existing tags.",
           items: { type: "string", minLength: 1, maxLength: 24 },
+        },
+        thumbnail: {
+          type: "string",
+          maxLength: 51200,
+          description:
+            "Optional SVG thumbnail code showing real gameplay. Replaces the current thumbnail.",
         },
       },
     },

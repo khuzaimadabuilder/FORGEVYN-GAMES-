@@ -261,6 +261,41 @@ function readHashtags(args: ToolArgs): string[] | undefined {
   return unique;
 }
 
+function readThumbnail(args: ToolArgs): string | null {
+  const raw = args.thumbnail;
+  if (raw === undefined) return null;
+
+  if (typeof raw !== "string") {
+    throw new ToolError("thumbnail must be SVG markup.");
+  }
+
+  const svg = raw.trim();
+
+  if (!/^<svg[\s>]/i.test(svg) || !/<\/svg>$/i.test(svg)) {
+    throw new ToolError("thumbnail must be a complete <svg>...</svg> document.");
+  }
+
+  const bytes = new TextEncoder().encode(svg).byteLength;
+  if (bytes > 51200) {
+    throw new ToolError("thumbnail SVG must be 50 KB or smaller.");
+  }
+
+  if (
+    /<script[\s>]/i.test(svg) ||
+    /<foreignObject[\s>]/i.test(svg) ||
+    /<iframe[\s>]/i.test(svg) ||
+    /\son[a-z]+\s*=/i.test(svg) ||
+    /javascript:/i.test(svg) ||
+    /(?:href|src)\s*=\s*["']\s*(?:https?:)?\/\//i.test(svg)
+  ) {
+    throw new ToolError(
+      "thumbnail SVG cannot contain scripts, event handlers, external URLs or embedded HTML.",
+    );
+  }
+
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
 async function loadQuota(userId: string) {
   const admin = getAdminSupabase();
 
@@ -365,8 +400,11 @@ async function handleDeploy(
   const admin = getAdminSupabase();
   const { title, description } = validateMetadata(args, true);
   const code = validateBundle(args.code);
+  const thumbnail = readThumbnail(args);
 
-  const newBytes = new TextEncoder().encode(code).byteLength;
+  const newBytes =
+    new TextEncoder().encode(code).byteLength +
+    (thumbnail ? new TextEncoder().encode(thumbnail).byteLength : 0);
   const quota = await loadQuota(auth.userId);
 
   if (quota.used + newBytes > quota.limit) {
@@ -400,6 +438,7 @@ async function handleDeploy(
     aspect_ratio: FORGEVYN_RATIO,
     hashtags: readHashtags(args) ?? [],
     template_slug: readTemplate(args, code),
+    thumbnail_url: thumbnail,
     status: "draft",
     is_published: false,
     version: 1,
@@ -454,8 +493,11 @@ async function handleUpdate(
   const rawCode = args.code;
 
   const code = rawCode === undefined ? undefined : validateBundle(rawCode);
+  const thumbnail = readThumbnail(args);
   const oldBytes = num(game.storage_bytes);
-  const newBytes = code === undefined ? oldBytes : new TextEncoder().encode(code).byteLength;
+  const newBytes =
+    (code === undefined ? oldBytes : new TextEncoder().encode(code).byteLength) +
+    (thumbnail ? new TextEncoder().encode(thumbnail).byteLength : 0);
   const delta = newBytes - oldBytes;
   const quota = await loadQuota(auth.userId);
 
@@ -504,6 +546,7 @@ async function handleUpdate(
       version: nextVersion,
       ...(nextTemplate ? { template_slug: nextTemplate } : {}),
       ...(nextHashtags !== undefined ? { hashtags: nextHashtags } : {}),
+      ...(thumbnail ? { thumbnail_url: thumbnail } : {}),
     })
     .eq("id", gameId)
     .eq("creator_id", auth.userId);
