@@ -132,19 +132,18 @@ Studio has three main tabs plus a Resources menu:
 
 Game reports include **Fake / Clickbait Thumbnail**. Feed ads appear every six games and reward hooks are attributed to the game that requested them. Revenue is calculated only in Supabase SQL/RPC with `NUMERIC` math; clients cannot write balances or payouts.
 
-### Personalized Discovery Feed
+### Personalized Discovery Feed (FYP)
 
-The feed only ranks published, non-banned, strict 9:16 games. Ordering is computed from real engagement in `lib/feed/ranking.ts`:
+The selector lives in `lib/feed/fyp.ts` and runs both in the browser and server-side via `POST /api/feed/select`. The old static "rank once and render an array" approach is gone.
 
-- **Every interaction is collected** through `record_feed_event()`: impressions with dwell time, short-view skips, opens, play time, completions, likes/unlikes, saves/unsaves, comments, shares, reports, "Not interested" and "Hide creator". Events carry the coarse country code (`cf-ipcountry` / `x-vercel-ip-country`, no IP stored), locale, timezone, device type, session id, rank position and refresh seed.
-- **Engagement + quality**: plays, active hold time, replays, completions and Bayesian-smoothed like/save/comment/share/completion/skip rates. Hold time and replays are weighted most heavily.
-- **Personal interest profile**: likes, saves, comments, shares, play time, opens, long dwells and skips are decayed over 14 days and projected onto hashtags (rarity-weighted TF-IDF), templates and creators; current-session interactions count more. Negative signals (skips, "Not interested", reports) suppress similar games.
-- **Country affinity**: per-country play/completion/like/save/skip rates are compared against global baselines, with a small local-creator bonus. Viewer country/locale are detected server-side in `/api/feed/context` with browser fallbacks.
-- **Freshness, trending and exploration**: new/low-play games get a discovery boost; 7-day play velocity drives trending; a deterministic Gumbel noise keyed by the refresh seed gives softmax-style exploration so every page load or pull-to-refresh produces a fresh ordering anchored to the viewer's data.
-- **Anti-repeat + diversity**: session-seen and recently-seen games sink (with `feed_history` for signed-in viewers plus local storage for everyone); a greedy pass spreads the same creator/template/hashtags apart; every sixth card is a discovery slot. Games with repeated spam/clickbait reports are downranked and then filtered entirely at higher counts.
-- **Pull-to-refresh**: from the very top of the feed, drag down (or overscroll the wheel upward on desktop) to refresh and re-rank using the latest signals. Normal vertical swipes still snap between cards.
-- Logged-out viewers are personalized too: interactions are logged locally in `forgevyn:feed-signals:v1` and merged with the anonymous device id when the server migration is available.
-- `deploy_game` / `update_game` accept an optional `template` slug; it is also inferred from starter-template bundles when omitted.
+- **Unseen-first, scroll-by-scroll**: on every load, refresh, swipe, scroll or ArrowDown the eligible games are partitioned into UNSEEN (not in persistent `feed_history` / localStorage AND not in this session's seen set) and SEEN/REPEAT. The unseen pool is always drained first; only when it is empty does the feed enter the seen pool, rotating by least-recently-seen + taste/engagement + jitter.
+- **Eligibility**: published, non-banned, strict 9:16, and filtered out at severe clickbait/spam/report thresholds. No title is ever special-cased or pinned.
+- **New games surface immediately**: freshness and cold-start boosts plus a dedicated discovery slot every 3rd unseen pick favour newly published and low-impression games, so legacy high-play games cannot lock out new creators.
+- **Scoring**: saturating (`1 - e^-x`) plays/hold time, replay and smoothed like/save/completion rates, 14-day-decayed taste affinity for templates/hashtags/creators, country affinity, report penalties, anti-clump (no 3 identical templates in a row) and seeded Gumbel jitter for varied-but-deterministic refresh orders.
+- **Signals collected** via `record_feed_event()`: dwell impressions, short-view skips, opens, play time, completions, likes/saves/comments/shares, reports, "Not interested" and "Hide creator" (with country/locale/device/session/seed). Logged-out viewers get local personalization in `forgevyn:feed-signals:v1`.
+- **Server checkpoint**: on load/refresh the page sends the viewer identity plus persistent and session seen ids to `/api/feed/select`, which returns the chosen slot, its reason (`unseen_top_scored`, `unseen_discovery_slot`, `unseen_taste_match`, `seen_fallback_cycle`) and debug counts. Between checkpoints the same selector runs locally per scroll.
+- **Debug**: append `?fypDebug=1` to show live `published / eligible / unseen / seen` counts and the last pick reason; decisions are also logged with `console.debug("[FYP]", …)` in development.
+- **Pull-to-refresh** from the very top (or wheel overscroll on desktop) re-ranks with a new seed; normal swipes still snap between cards.
 
 Apply `supabase/discovery-feed.sql` **and** `supabase/feed-algorithm.sql` in the Supabase SQL editor before deploying so `feed_candidates(p_country, p_locale)`, `viewer_feed_signals()`, `record_feed_event()` and `record_feed_view()` exist. The client degrades gracefully to the old RPCs, a published-games query and local-only signals if the migration is not applied.
 

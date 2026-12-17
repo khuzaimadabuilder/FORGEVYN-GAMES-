@@ -1,12 +1,16 @@
 import { supabase } from "@/lib/supabase/client";
 import { loadLocalSeenMap } from "./history";
 import {
-  rankFeed,
+  rankAll,
   type FeedCandidate,
+  type FypDebug,
+  type FypDecision,
+  type FypState,
   type HighPlayEntry,
   type RankedGame,
   type ViewerInteraction,
-} from "./ranking";
+  type ViewerSignals,
+} from "./fyp";
 import {
   appendLocalHidden,
   appendLocalInteraction,
@@ -33,10 +37,16 @@ export type FeedLoadOptions = {
 };
 
 export type FeedLoadResult = {
+  /** All eligible candidate games; the FYP selector picks from this pool. */
+  candidates: FeedCandidate[];
+  /** Unseen-first full list, used by Search and as an offline fallback. */
   games: RankedGame[];
+  /** Viewer signals merged from Supabase + this browser. */
+  viewer: ViewerSignals;
   likedIds: string[];
   savedIds: string[];
   seenIds: string[];
+  seenAt: Map<string, number>;
   usedFallback: boolean;
   country: string | null;
   locale: string | null;
@@ -640,38 +650,106 @@ export async function loadFeed(
 
   const merged = mergeViewerSignals(userId, withAvatars, serverSignals, legacy);
 
-  const games = rankFeed({
+  const viewer: ViewerSignals = {
+    userId,
+    country: context.country ?? serverSignals?.country ?? null,
+    locale: context.locale ?? serverSignals?.locale ?? null,
+    likedIds: merged.likedIds,
+    savedIds: merged.savedIds,
+    highPlay: merged.highPlay,
+    seenIds: new Set(merged.seenAt.keys()),
+    seenAt: merged.seenAt,
+    interactions: merged.interactions,
+    sessionInteractions: options.sessionInteractions ?? [],
+    hiddenGameIds: merged.hiddenGameIds,
+    hiddenCreatorIds: merged.hiddenCreatorIds,
+    refreshSeed,
+  };
+
+  // Search and non-feed callers still receive a complete, unseen-first list.
+  // The feed itself uses FypSelector to pick one card at a time.
+  const games = rankAll({
     candidates: withAvatars,
-    viewer: {
-      userId,
-      country: context.country ?? serverSignals?.country ?? null,
-      locale: context.locale ?? serverSignals?.locale ?? null,
-      likedIds: merged.likedIds,
-      savedIds: merged.savedIds,
-      highPlay: merged.highPlay,
-      seenIds: new Set(merged.seenAt.keys()),
-      seenAt: merged.seenAt,
-      interactions: merged.interactions,
-      sessionSeenIds: new Set(options.sessionSeenIds ?? []),
-      sessionInteractions: options.sessionInteractions ?? [],
-      hiddenGameIds: merged.hiddenGameIds,
-      hiddenCreatorIds: merged.hiddenCreatorIds,
-      refreshSeed,
-    },
+    viewer,
+    seenAt: merged.seenAt,
+    sessionSeenIds: new Set(options.sessionSeenIds ?? []),
+    seed: refreshSeed,
+    now: Date.now(),
   });
 
   return {
+    candidates: withAvatars,
     games,
+    viewer,
     likedIds: [...merged.likedIds],
     savedIds: [...merged.savedIds],
     seenIds: [...merged.seenAt.keys()],
+    seenAt: merged.seenAt,
     usedFallback,
-    country: context.country ?? serverSignals?.country ?? null,
-    locale: context.locale ?? serverSignals?.locale ?? null,
+    country: viewer.country ?? null,
+    locale: viewer.locale ?? null,
     anonId,
     refreshSeed,
     signalsUsed: merged.signalsUsed,
   };
+}
+
+export type FypServerSelectRequest = {
+  userId?: string | null;
+  candidates: FeedCandidate[];
+  /** Persistent seen ids (feed_history / localStorage). */
+  seenGameIds: string[];
+  /** Games already shown in this tab session. */
+  sessionSeenIds: string[];
+  seenAt: Record<string, number>;
+  viewer: {
+    likedIds: string[];
+    savedIds: string[];
+    highPlay: HighPlayEntry[];
+    interactions: ViewerInteraction[];
+    sessionInteractions: ViewerInteraction[];
+    hiddenGameIds: string[];
+    hiddenCreatorIds: string[];
+    country?: string | null;
+    locale?: string | null;
+  };
+  seed: string;
+  step?: number;
+  discoveryEvery?: number;
+  initialState?: FypState;
+};
+
+export type FypServerSelectResponse = {
+  decision: FypDecision;
+  state: FypState;
+  debug: FypDebug;
+};
+
+/**
+ * Ask the server-side selector for the next slot. The server receives the
+ * viewer identity + persistent/session seen ids, so it never recommends a
+ * game that was already seen when unseen games are still available.
+ * Returns null if the endpoint is unavailable; the local selector then drives.
+ */
+export async function requestFypPick(
+  input: FypServerSelectRequest,
+): Promise<FypServerSelectResponse | null> {
+  try {
+    const response = await fetch("/api/feed/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+      cache: "no-store",
+    });
+
+    if (!response.ok) return null;
+
+    const data = (await response.json()) as FypServerSelectResponse;
+    if (!data?.decision?.gameId || !data?.state) return null;
+    return data;
+  } catch {
+    return null;
+  }
 }
 
 /** Batched write from the feed page when cards are actually shown. */

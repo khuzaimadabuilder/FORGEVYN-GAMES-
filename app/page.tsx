@@ -53,11 +53,20 @@ import {
 import {
   loadFeed,
   recordFeedViews,
+  requestFypPick,
   trackFeedEvent,
   type FeedEventType,
+  type FypServerSelectRequest,
 } from "@/lib/feed/client";
+import {
+  FypSelector,
+  formatFypDebug,
+  logFypDecision,
+  type FeedCandidate,
+  type FypReason,
+  type ViewerInteraction,
+} from "@/lib/feed/fyp";
 import { saveLocalSeen } from "@/lib/feed/history";
-import type { FeedCandidate, ViewerInteraction } from "@/lib/feed/ranking";
 import { getFeedSessionId } from "@/lib/feed/signals";
 
 /**
@@ -179,13 +188,14 @@ export default function FeedPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [pullDistance, setPullDistance] = useState(0);
   const [pullActive, setPullActive] = useState(false);
+  const [fypDebug, setFypDebug] = useState("");
+  const [showFypDebug, setShowFypDebug] = useState(false);
 
   const [reactions, setReactions] = useState<ReactionSets | null>(null);
   const [pending, setPending] = useState<Record<string, boolean>>({});
 
   const router = useRouter();
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const startIdRef = useRef<string | null>(null);
   const [cardSize, setCardSize] = useState({ width: 0, height: 0 });
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -194,6 +204,12 @@ export default function FeedPage() {
   const viewTimerRef = useRef<number | null>(null);
 
   const gamesRef = useRef<FeedGame[]>([]);
+  /** Every eligible game for this feed load; the selector picks one slot at a time. */
+  const poolRef = useRef<FeedGame[]>([]);
+  const selectorRef = useRef<FypSelector | null>(null);
+  const lastDecisionRef = useRef<{ gameId: string; reason: FypReason } | null>(null);
+  const appendingRef = useRef(false);
+  const activeIndexRef = useRef(0);
   const refreshSeedRef = useRef<string>("");
   const refreshCountRef = useRef(0);
   const sessionIdRef = useRef<string>("");
@@ -206,6 +222,15 @@ export default function FeedPage() {
   useEffect(() => {
     gamesRef.current = games;
   }, [games]);
+
+  useEffect(() => {
+    queueMicrotask(() => {
+      setShowFypDebug(
+        process.env.NODE_ENV === "development" ||
+          new URLSearchParams(window.location.search).has("fypDebug"),
+      );
+    });
+  }, []);
 
   // After a pull-to-refresh re-rank, always land back on the new first card
   // once React has committed the fresh order (scroll anchoring can otherwise
@@ -236,9 +261,83 @@ export default function FeedPage() {
     });
   }, [userId]);
 
-  // Ranking runs on every load / pull-to-refresh. Interactions (dwell, skips,
-  // opens, play time, likes, saves, comments, shares, hides), country + locale
-  // and recent history are combined into a fresh order using a new refresh seed.
+  // ── FYP slot helpers ──────────────────────────────────────────────────────
+  // Cards are never baked from a static array: each call asks the selector for
+  // the next slot, which always drains the unseen pool before repeats.
+
+  const appendNext = useCallback(
+    (force?: { gameId: string; reason: FypReason; score?: number }) => {
+      const selector = selectorRef.current;
+      if (!selector || appendingRef.current) return null;
+
+      appendingRef.current = true;
+      try {
+        const decision = selector.next(force);
+        if (!decision) return null;
+
+        const game = poolRef.current.find((item) => item.id === decision.gameId);
+        if (!game) return null;
+
+        gamesRef.current = [...gamesRef.current, game];
+        setGames(gamesRef.current);
+        lastDecisionRef.current = {
+          gameId: decision.gameId,
+          reason: decision.reason,
+        };
+
+        const debug = selector.debug();
+        logFypDecision(decision, debug);
+        setFypDebug(formatFypDebug(debug));
+        return decision;
+      } finally {
+        appendingRef.current = false;
+      }
+    },
+    [],
+  );
+
+  /** Keep a couple of dynamically-selected cards ready beyond the viewport. */
+  const ensureAhead = useCallback(
+    (index: number) => {
+      if (!selectorRef.current) return;
+
+      const target = Math.min(index + 3, poolRef.current.length);
+      let guard = 0;
+
+      while (gamesRef.current.length < target && guard < 20) {
+        if (!appendNext()) break;
+        guard += 1;
+      }
+    },
+    [appendNext],
+  );
+
+  const goToNext = useCallback(() => {
+    const element = scrollRef.current;
+    const index = element
+      ? Math.max(
+          0,
+          Math.round(element.scrollTop / Math.max(1, element.clientHeight)),
+        )
+      : activeIndexRef.current;
+
+    activeIndexRef.current = index;
+    // We are about to land on index + 1: fill beyond that destination.
+    ensureAhead(index + 1);
+
+    if (element && gamesRef.current.length > index + 1) {
+      const nextIndex = index + 1;
+      activeIndexRef.current = nextIndex;
+      setActiveIndex(nextIndex);
+      element.scrollTo({
+        top: nextIndex * element.clientHeight,
+        behavior: "auto",
+      });
+    }
+  }, [ensureAhead]);
+
+  // FYP bootstrap: fetch candidates + signals, ask the server-side selector
+  // for slot #1 (with the viewer's seen ids), then continue locally per scroll.
   const load = useCallback(
     async (options?: { refresh?: boolean }) => {
       const refresh = Boolean(options?.refresh);
@@ -263,17 +362,17 @@ export default function FeedPage() {
         ? `${refreshSeedRef.current}:${++refreshCountRef.current}`
         : refreshSeedRef.current;
 
+      const sessionSeenIds = new Set<string>(sessionSeenRef.current);
+
       try {
         const result = await loadFeed(userId, {
           refreshSeed: seed,
           sessionId: sessionIdRef.current,
-          sessionSeenIds: refresh ? [...sessionSeenRef.current] : [],
+          sessionSeenIds: [...sessionSeenIds],
           sessionInteractions: [...sessionInteractionsRef.current],
           source: refresh ? "refresh" : "initial",
         });
 
-        gamesRef.current = result.games;
-        setGames(result.games);
         setReactions(
           userId
             ? {
@@ -284,28 +383,93 @@ export default function FeedPage() {
             : null,
         );
         seenRef.current = new Set(result.seenIds);
+        poolRef.current = result.candidates;
+        gamesRef.current = [];
+        setGames([]);
+        selectorRef.current = null;
+        lastDecisionRef.current = null;
+
+        const selectorOptions = {
+          candidates: result.candidates,
+          viewer: result.viewer,
+          seenAt: result.seenAt,
+          sessionSeenIds,
+          seed,
+          now: Date.now(),
+          discoveryEvery: 3,
+        };
+
+        // Pass identity + persistent/session seen ids to the server selector.
+        const serverRequest: FypServerSelectRequest = {
+          userId,
+          // Trim large HTML payloads; the selector only needs scoring fields.
+          candidates: result.candidates.map((game) => ({
+            ...game,
+            game_code: game.game_code.slice(0, 2000),
+            description: game.description.slice(0, 2000),
+          })),
+          seenGameIds: [...result.seenIds],
+          sessionSeenIds: [...sessionSeenIds],
+          seenAt: Object.fromEntries(result.seenAt),
+          viewer: {
+            likedIds: [...result.viewer.likedIds],
+            savedIds: [...result.viewer.savedIds],
+            highPlay: result.viewer.highPlay,
+            interactions: result.viewer.interactions,
+            sessionInteractions: result.viewer.sessionInteractions ?? [],
+            hiddenGameIds: [...result.viewer.hiddenGameIds],
+            hiddenCreatorIds: [...result.viewer.hiddenCreatorIds],
+            country: result.viewer.country,
+            locale: result.viewer.locale,
+          },
+          seed,
+          step: 0,
+          discoveryEvery: 3,
+        };
+
+        const serverPick = await requestFypPick(serverRequest);
+        const force = serverPick?.decision
+          ? {
+              gameId: serverPick.decision.gameId,
+              reason: serverPick.decision.reason,
+              score: serverPick.decision.score,
+            }
+          : undefined;
+
+        // The server pick is applied through `force` below. Starting the local
+        // selector at step 0 avoids counting that pick twice.
+        selectorRef.current = new FypSelector(selectorOptions);
+
+        if (serverPick) {
+          setFypDebug(formatFypDebug(serverPick.debug));
+        }
+
+        const params = new URLSearchParams(window.location.search);
+
+        // Deep links (Search / MCP feedUrl) open the requested card first.
+        const linkedId = params.get("game") ?? params.get("start");
+        const linked = linkedId
+          ? result.candidates.find((game) => game.id === linkedId)
+          : null;
+
+        if (linked && !refresh) {
+          selectorRef.current.remove(linked.id);
+          selectorRef.current.markSeen(linked.id);
+          gamesRef.current = [linked];
+          setGames([linked]);
+        } else {
+          appendNext(force);
+        }
+
+        ensureAhead(activeIndexRef.current);
 
         if (refresh) {
           sessionSeenRef.current = new Set();
           sessionInteractionsRef.current = [];
           resetScrollRef.current = true;
+          activeIndexRef.current = 0;
           setActiveIndex(0);
         }
-
-        const params = new URLSearchParams(window.location.search);
-
-        // Search results open the feed scrolled to the selected game.
-        const startId = params.get("start");
-        if (startId && result.games.some((game) => game.id === startId)) {
-          startIdRef.current = startId;
-        }
-
-        // feedUrl from the MCP deploy/update tools opens the game directly.
-        const gameId = params.get("game");
-        const linked = gameId
-          ? result.games.find((game) => game.id === gameId)
-          : null;
-        if (linked && !refresh) setActiveGame(linked);
       } catch (loadError) {
         if (!refresh) {
           setError(
@@ -318,7 +482,7 @@ export default function FeedPage() {
         if (!refresh) setLoading(false);
       }
     },
-    [userId],
+    [appendNext, ensureAhead, userId],
   );
 
   const refreshFeed = useCallback(async () => {
@@ -362,8 +526,12 @@ export default function FeedPage() {
   const markSeen = useCallback(
     (gameId: string) => {
       sessionSeenRef.current.add(gameId);
+      selectorRef.current?.markSeen(gameId);
 
-      if (seenRef.current.has(gameId)) return;
+      if (seenRef.current.has(gameId)) {
+        ensureAhead(activeIndexRef.current);
+        return;
+      }
 
       seenRef.current.add(gameId);
       pendingViewsRef.current.add(gameId);
@@ -373,8 +541,10 @@ export default function FeedPage() {
       viewTimerRef.current = window.setTimeout(() => {
         void flushViews();
       }, 4000);
+
+      ensureAhead(activeIndexRef.current);
     },
-    [flushViews],
+    [ensureAhead, flushViews],
   );
 
   const trackInteraction = useCallback(
@@ -455,13 +625,23 @@ export default function FeedPage() {
     const delta = wasActive ? -1 : 1;
     const table = kind === "liked" ? "game_likes" : "saved_games";
 
+    const applyCounts = (amount: number) => {
+      const transform = (game: FeedGame) =>
+        game.id === gameId ? applyCountDelta(game, kind, amount) : game;
+
+      poolRef.current = poolRef.current.map(transform);
+      gamesRef.current = gamesRef.current.map(transform);
+      setGames(gamesRef.current);
+
+      const updated = poolRef.current.find((game) => game.id === gameId);
+      if (updated) selectorRef.current?.updateGame(updated);
+    };
+
     setPending((current) => ({ ...current, [pendingKey]: true }));
     setReactions((current) =>
       flipReaction(current, user.id, kind, gameId, !wasActive),
     );
-    setGames((current) =>
-      current.map((game) => applyCountDelta(game, kind, delta)),
-    );
+    applyCounts(delta);
 
     const { error: requestError } = wasActive
       ? await supabase
@@ -479,9 +659,7 @@ export default function FeedPage() {
       setReactions((current) =>
         flipReaction(current, user.id, kind, gameId, wasActive),
       );
-      setGames((current) =>
-        current.map((game) => applyCountDelta(game, kind, -delta)),
-      );
+      applyCounts(-delta);
       showToast(reactionErrorMessage(requestError), "error");
     } else {
       const game = gamesRef.current.find((item) => item.id === gameId);
@@ -516,19 +694,25 @@ export default function FeedPage() {
 
   function handleNotInterested(game: FeedGame) {
     trackInteraction(game, "not_interested");
+    selectorRef.current?.remove(game.id);
+    poolRef.current = poolRef.current.filter((item) => item.id !== game.id);
     gamesRef.current = gamesRef.current.filter((item) => item.id !== game.id);
-    setGames((current) => current.filter((item) => item.id !== game.id));
+    setGames(gamesRef.current);
+    ensureAhead(activeIndexRef.current);
     showToast("Got it — we'll show fewer games like this.", "success");
   }
 
   function handleHideCreator(game: FeedGame) {
     trackInteraction(game, "hide_creator");
+    selectorRef.current?.removeCreator(game.creator_id);
+    poolRef.current = poolRef.current.filter(
+      (item) => item.creator_id !== game.creator_id,
+    );
     gamesRef.current = gamesRef.current.filter(
       (item) => item.creator_id !== game.creator_id,
     );
-    setGames((current) =>
-      current.filter((item) => item.creator_id !== game.creator_id),
-    );
+    setGames(gamesRef.current);
+    ensureAhead(activeIndexRef.current);
     showToast(
       game.creator_username
         ? `Hidden — you'll see fewer games from @${game.creator_username}.`
@@ -553,6 +737,9 @@ export default function FeedPage() {
 
   function handleReported(game: FeedGame) {
     trackInteraction(game, "report");
+    selectorRef.current?.remove(game.id);
+    poolRef.current = poolRef.current.filter((item) => item.id !== game.id);
+    ensureAhead(activeIndexRef.current);
   }
 
   // Lock page scroll while the player modal is open.
@@ -605,7 +792,8 @@ export default function FeedPage() {
     return () => observer.disconnect();
   }, [loading]);
 
-  // Track which game is on screen for the position pill and first-card hint.
+  // Track which game is on screen, mark it seen and select the next unseen
+  // slot dynamically as the user approaches the end of the loaded queue.
   useEffect(() => {
     const element = scrollRef.current;
     if (!element) return;
@@ -613,14 +801,19 @@ export default function FeedPage() {
     const onScroll = () => {
       const index = Math.max(
         0,
-        Math.round(element.scrollTop / Math.max(1, element.clientHeight)),
+        Math.min(
+          Math.max(0, gamesRef.current.length - 1),
+          Math.round(element.scrollTop / Math.max(1, element.clientHeight)),
+        ),
       );
+      activeIndexRef.current = index;
       setActiveIndex((current) => (current === index ? current : index));
+      ensureAhead(index);
     };
 
     element.addEventListener("scroll", onScroll, { passive: true });
     return () => element.removeEventListener("scroll", onScroll);
-  }, [loading]);
+  }, [ensureAhead, loading]);
 
   // Keyboard ArrowUp / ArrowDown moves exactly one game.
   useEffect(() => {
@@ -641,15 +834,20 @@ export default function FeedPage() {
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
 
       event.preventDefault();
-      element.scrollBy({
-        top: (event.key === "ArrowDown" ? 1 : -1) * element.clientHeight,
-        behavior: "auto",
-      });
+
+      if (event.key === "ArrowDown") {
+        goToNext();
+      } else {
+        const previous = Math.max(0, activeIndexRef.current - 1);
+        activeIndexRef.current = previous;
+        setActiveIndex(previous);
+        element.scrollTo({ top: previous * element.clientHeight, behavior: "auto" });
+      }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeGame, reportGame, loading]);
+  }, [activeGame, reportGame, loading, goToNext]);
 
   // Pull-to-refresh: a downward drag from the very top (or an upward wheel
   // overscroll on desktop) refreshes the ranked feed. Normal vertical swipes
@@ -774,22 +972,6 @@ export default function FeedPage() {
     };
   }, [activeGame, commentsGame, games.length, loading, refreshFeed, reportGame]);
 
-  // "?start=<id>" from Search scrolls to that game without reordering the feed.
-  useEffect(() => {
-    const startId = startIdRef.current;
-    const element = scrollRef.current;
-
-    if (!startId || !element || games.length === 0) return;
-    startIdRef.current = null;
-
-    const gameIndex = games.findIndex((game) => game.id === startId);
-    if (gameIndex < 0) return;
-
-    requestAnimationFrame(() => {
-      element.scrollTop = gameIndex * element.clientHeight;
-    });
-  }, [games, loading]);
-
   function openReport(game: FeedGame) {
     if (!user) {
       openAuthModal("Sign in to report a game.");
@@ -802,10 +984,22 @@ export default function FeedPage() {
   function playNextGame() {
     if (!activeGame) return;
 
-    const index = games.findIndex((game) => game.id === activeGame.id);
-    const next = games.length > 1 ? games[(index + 1) % games.length] : null;
+    markSeen(activeGame.id);
 
+    const index = gamesRef.current.findIndex((game) => game.id === activeGame.id);
+    ensureAhead(index + 1);
+
+    const next = gamesRef.current[index + 1] ?? null;
     setActiveGame(next);
+
+    if (next) {
+      const element = scrollRef.current;
+      if (element) {
+        activeIndexRef.current = index + 1;
+        setActiveIndex(index + 1);
+        element.scrollTo({ top: (index + 1) * element.clientHeight, behavior: "auto" });
+      }
+    }
   }
 
   const cardStyle: CSSProperties | undefined =
@@ -819,6 +1013,12 @@ export default function FeedPage() {
         ForgeVyn – Free Browser Games to Play, Build and Earn
       </h1>
       <h2 className="sr-only">Trending community-made browser games</h2>
+
+      {showFypDebug && fypDebug && (
+        <pre className="pointer-events-none fixed bottom-16 left-2 z-30 max-w-[300px] whitespace-pre-wrap rounded-lg border border-white/10 bg-black/80 p-2 text-[9px] leading-tight text-emerald-300 backdrop-blur">
+          {fypDebug}
+        </pre>
+      )}
 
       {(pullDistance > 0 || refreshing) && (
         <div className="pointer-events-none absolute left-1/2 top-2 z-40 -translate-x-1/2">
