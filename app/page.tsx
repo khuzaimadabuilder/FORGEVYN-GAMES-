@@ -1766,6 +1766,20 @@ function GamePlayer({
   const saveTimerRef = useRef<number | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const loadedRef = useRef(false);
+
+  // Keyboard events land on the focused element. When the player opens, move
+  // focus into the game iframe so arrow keys / WASD reach the game immediately
+  // instead of being swallowed by the feed's own key handlers.
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      try {
+        iframeRef.current?.focus();
+      } catch {
+        // Focus is best-effort across sandboxed frames.
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [game.id, frameKey]);
   const loggedRef = useRef<Set<string>>(new Set());
   const logCountRef = useRef(0);
   const playSessionRef = useRef<string>(crypto.randomUUID());
@@ -2189,10 +2203,16 @@ function GamePlayer({
                       : injectHostBridge(injectCrashBridge(code), gameSaves ?? {})
                   }
                   title={game.title}
-                  className="h-full w-full border-0 bg-black"
+                  tabIndex={0}
+                  className="h-full w-full border-0 bg-black outline-none"
                   sandbox="allow-scripts"
                   onLoad={() => {
                     loadedRef.current = true;
+                    try {
+                      iframeRef.current?.focus();
+                    } catch {
+                      // Focus is best-effort across sandboxed frames.
+                    }
                     if (muted) {
                       iframeRef.current?.contentWindow?.postMessage(
                         {
