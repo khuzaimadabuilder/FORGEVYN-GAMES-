@@ -996,6 +996,13 @@ export default function FeedPage() {
 
     const onTouchStart = (event: TouchEvent) => {
       if (event.touches.length !== 1) return;
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest("button, a, input, textarea, select, [role='button']")
+      ) {
+        return;
+      }
       startDrag(event.touches[0].clientY);
     };
 
@@ -1011,6 +1018,13 @@ export default function FeedPage() {
 
     const onPointerDown = (event: PointerEvent) => {
       if (event.pointerType === "touch" || event.button !== 0) return;
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest("button, a, input, textarea, select, [role='button']")
+      ) {
+        return;
+      }
       startDrag(event.clientY);
       try {
         stage.setPointerCapture(event.pointerId);

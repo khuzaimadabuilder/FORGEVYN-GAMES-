@@ -716,6 +716,7 @@ export type FypServerSelectRequest = {
   seed: string;
   step?: number;
   discoveryEvery?: number;
+  mixEvery?: number;
   initialState?: FypState;
 };
 

@@ -126,6 +126,15 @@ export type FypViewer = {
 export type FypPool = "unseen" | "seen";
 
 export type FypReason =
+  /** Fresh / discovery pick from the unseen pool. */
+  | "unseen_fresh"
+  /** Ranked (quality + taste) pick from the unseen pool. */
+  | "unseen_ranked"
+  /** Controlled catalog-mix slot: a proven older/seen game. */
+  | "catalog_mix_older"
+  /** All unseen games are exhausted; continuous seen-pool rotation. */
+  | "seen_fallback"
+  /** Legacy reasons kept for compatibility with pending server checkpoints. */
   | "unseen_top_scored"
   | "unseen_discovery_slot"
   | "unseen_taste_match"
@@ -148,17 +157,23 @@ export type FypDecision = {
   gameId: string;
   pool: FypPool;
   reason: FypReason;
+  /** Explicit telemetry label for this slot. */
+  poolSource: "unseen_fresh" | "unseen_ranked" | "catalog_mix_older" | "seen_fallback";
   score: number;
   parts: FypScoreParts;
   step: number;
+  /** How many candidates were skipped because they are still in cooldown. */
+  cooldownSkippedCount: number;
 };
 
 export type FypState = {
   step: number;
   unseenPicks: number;
+  mixPicks: number;
   servedIds: string[];
   recentTemplates: string[];
   recentCreators: string[];
+  recentShownIds: string[];
   lastGameId: string | null;
 };
 
@@ -170,13 +185,17 @@ export type FypDebug = {
   seenCount: number;
   step: number;
   unseenPicks: number;
+  cooldownSkippedCount: number;
+  mixEvery: number;
   lastPick: {
     gameId: string;
     title: string;
     pool: FypPool;
     reason: FypReason;
+    poolSource: FypDecision["poolSource"];
     score: number;
     parts: FypScoreParts;
+    cooldownSkippedCount: number;
   } | null;
   /** Top few alternatives with their scores, for verification. */
   alternatives: Array<{
@@ -208,6 +227,12 @@ const INTERACTION_HALF_LIFE_DAYS = 14;
 const MIN_INTERACTION_DECAY = 0.12;
 const SESSION_INTERACTION_MULTIPLIER = 2.2;
 const DEFAULT_DISCOVERY_EVERY = 3;
+/** Every 4th slot goes to a proven older game when both pools are non-empty (25%). */
+const DEFAULT_MIX_EVERY = 4;
+/** Sliding cooldown window of recently shown cards in this session. */
+const DEFAULT_RECENT_WINDOW = 8;
+/** Hard ceiling on freshness + cold-start so new games cannot dominate forever. */
+const MAX_LAUNCH_BOOST = 2.6;
 
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
@@ -722,8 +747,25 @@ function partsFrom(values: Omit<FypScoreParts, "total">): FypScoreParts {
   };
 }
 
+/** Dampened launch boost: freshness + cold-start cannot grow without bound. */
+function capLaunchBoost(parts: FypScoreParts, max = MAX_LAUNCH_BOOST): FypScoreParts {
+  const sum = parts.freshness + parts.coldStart;
+  if (sum <= max || sum <= 0) return parts;
+
+  return partsFrom({
+    quality: parts.quality,
+    taste: parts.taste,
+    freshness: (parts.freshness / sum) * max,
+    coldStart: (parts.coldStart / sum) * max,
+    country: parts.country,
+    moderation: parts.moderation,
+    antiClump: parts.antiClump,
+    jitter: parts.jitter,
+    seenRecency: parts.seenRecency,
+  });
+}
+
 function scoreUnseen(game: FypCandidate, ctx: ScoreContext): FypScoreParts {
-  const zero = { country: 0, seenRecency: 0 };
   const quality = qualityOf(game, ctx);
   const taste = tasteOf(game, ctx);
   const freshness = freshnessOf(game, ctx.now);
@@ -733,17 +775,19 @@ function scoreUnseen(game: FypCandidate, ctx: ScoreContext): FypScoreParts {
   const antiClump = antiClumpOf(game, ctx);
   const jitterValue = gumbelJitter(ctx.seed, ctx.step, game.id);
 
-  return partsFrom({
-    quality: ctx.profile.strength > 0.5 ? quality * 0.75 : quality,
-    taste: taste * (ctx.profile.strength > 0.5 ? 1.25 : 0.35),
-    freshness: freshness * 1.1,
-    coldStart,
-    country,
-    moderation,
-    antiClump,
-    jitter: jitterValue,
-    seenRecency: zero.seenRecency,
-  });
+  return capLaunchBoost(
+    partsFrom({
+      quality: ctx.profile.strength > 0.5 ? quality * 0.75 : quality,
+      taste: taste * (ctx.profile.strength > 0.5 ? 1.25 : 0.35),
+      freshness: freshness * 1.1,
+      coldStart,
+      country,
+      moderation,
+      antiClump,
+      jitter: jitterValue,
+      seenRecency: 0,
+    }),
+  );
 }
 
 function scoreDiscovery(game: FypCandidate, ctx: ScoreContext): FypScoreParts {
@@ -757,16 +801,35 @@ function scoreDiscovery(game: FypCandidate, ctx: ScoreContext): FypScoreParts {
   parts.quality *= 0.45;
   parts.taste *= 0.5;
 
+  return capLaunchBoost(
+    partsFrom({
+      quality: parts.quality,
+      taste: parts.taste,
+      freshness: parts.freshness,
+      coldStart: parts.coldStart,
+      country: parts.country,
+      moderation: parts.moderation,
+      antiClump: parts.antiClump,
+      jitter: parts.jitter,
+      seenRecency: 0,
+    }),
+    MAX_LAUNCH_BOOST + 0.4,
+  );
+}
+
+/** Catalog-mix slot: reward proven hold time / replays / taste, never cold-start. */
+function scoreCatalogMix(game: FypCandidate, ctx: ScoreContext): FypScoreParts {
+  const seen = scoreSeen(game, ctx, undefined);
   return partsFrom({
-    quality: parts.quality,
-    taste: parts.taste,
-    freshness: parts.freshness,
-    coldStart: parts.coldStart,
-    country: parts.country,
-    moderation: parts.moderation,
-    antiClump: parts.antiClump,
-    jitter: parts.jitter,
-    seenRecency: 0,
+    quality: seen.quality + qualityOf(game, ctx) * 0.5,
+    taste: seen.taste,
+    freshness: seen.freshness * 0.5,
+    coldStart: 0,
+    country: seen.country,
+    moderation: seen.moderation,
+    antiClump: seen.antiClump,
+    jitter: seen.jitter,
+    seenRecency: seen.seenRecency,
   });
 }
 
@@ -812,6 +875,26 @@ function scoreSeen(
   });
 }
 
+function poolSourceFor(
+  reason: FypReason,
+): FypDecision["poolSource"] {
+  switch (reason) {
+    case "unseen_discovery_slot":
+    case "unseen_fresh":
+      return "unseen_fresh";
+    case "unseen_top_scored":
+    case "unseen_taste_match":
+    case "unseen_ranked":
+      return "unseen_ranked";
+    case "catalog_mix_older":
+      return "catalog_mix_older";
+    case "seen_fallback_cycle":
+    case "seen_fallback":
+    default:
+      return "seen_fallback";
+  }
+}
+
 export type FypSelectorOptions = {
   candidates: FypCandidate[];
   viewer: FypViewer;
@@ -822,6 +905,10 @@ export type FypSelectorOptions = {
   seed?: string;
   now?: number;
   discoveryEvery?: number;
+  /** One in this many slots is reserved for older/seen games (default 4). */
+  mixEvery?: number;
+  /** Sliding cooldown window size (default 8). */
+  recentWindow?: number;
   initialState?: Partial<FypState>;
 };
 
@@ -844,14 +931,19 @@ export class FypSelector {
   private readonly baselines: Baselines;
   private readonly seed: string;
   private readonly discoveryEvery: number;
+  private readonly mixEvery: number;
+  private readonly recentWindow: number;
   private readonly now: number;
 
   private step: number;
   private unseenPicks: number;
+  private mixPicks: number;
   private recentTemplates: string[];
   private recentCreators: string[];
+  private recentShownIds: string[];
   private lastGameId: string | null;
   private lastDecision: FypDecision | null = null;
+  private lastCooldownSkipped = 0;
 
   constructor(options: FypSelectorOptions) {
     this.candidateById = new Map(
@@ -861,6 +953,8 @@ export class FypSelector {
     this.seed = options.seed ?? "default";
     this.now = options.now ?? Date.now();
     this.discoveryEvery = Math.max(1, options.discoveryEvery ?? DEFAULT_DISCOVERY_EVERY);
+    this.mixEvery = Math.max(2, options.mixEvery ?? DEFAULT_MIX_EVERY);
+    this.recentWindow = Math.max(1, options.recentWindow ?? DEFAULT_RECENT_WINDOW);
     this.seenAtMap = new Map(options.seenAt ?? []);
     this.sessionSeen = new Set(options.sessionSeenIds ?? []);
     this.served = new Set(options.initialState?.servedIds ?? []);
@@ -869,8 +963,10 @@ export class FypSelector {
     this.hiddenCreators = new Set(options.viewer.hiddenCreatorIds);
     this.step = options.initialState?.step ?? 0;
     this.unseenPicks = options.initialState?.unseenPicks ?? 0;
+    this.mixPicks = options.initialState?.mixPicks ?? 0;
     this.recentTemplates = [...(options.initialState?.recentTemplates ?? [])];
     this.recentCreators = [...(options.initialState?.recentCreators ?? [])];
+    this.recentShownIds = [...(options.initialState?.recentShownIds ?? [])];
     this.lastGameId = options.initialState?.lastGameId ?? null;
 
     this.eligible = options.candidates.filter((game) =>
@@ -904,24 +1000,55 @@ export class FypSelector {
    * transparent: no immediate replay, and never a 3rd identical template in a
    * row when a different-template game is available.
    */
-  private pickable(pool: FypPool): FypCandidate[] {
-    const base = pool === "unseen" ? this.unseenPool() : this.seenPool();
+  private pickable(base: FypCandidate[]): FypCandidate[] {
     const withoutRepeat =
       base.length > 1
         ? base.filter((game) => game.id !== this.lastGameId)
         : base;
 
+    // Recently shown games are skipped when any alternative exists.
+    const cooling = withoutRepeat.filter((game) =>
+      this.recentShownIds.includes(game.id),
+    );
+    this.lastCooldownSkipped = cooling.length;
+    const allowed =
+      cooling.length > 0 && cooling.length < withoutRepeat.length
+        ? withoutRepeat.filter((game) => !this.recentShownIds.includes(game.id))
+        : withoutRepeat;
+
     const [last, previous] = this.recentTemplates;
     if (last && previous && last === previous) {
-      const clumped = withoutRepeat.filter(
-        (game) => templateOf(game) === last,
-      );
-      if (clumped.length > 0 && clumped.length < withoutRepeat.length) {
-        return withoutRepeat.filter((game) => !clumped.includes(game));
+      const clumped = allowed.filter((game) => templateOf(game) === last);
+      if (clumped.length > 0 && clumped.length < allowed.length) {
+        return allowed.filter((game) => !clumped.includes(game));
       }
     }
 
-    return withoutRepeat;
+    return allowed;
+  }
+
+  private rememberShown(id: string): void {
+    this.recentShownIds = [
+      id,
+      ...this.recentShownIds.filter((shown) => shown !== id),
+    ].slice(0, this.recentWindow);
+  }
+
+  /** True when this slot is reserved for a proven older/catalog game. */
+  private catalogMixSlot(unseenCount: number, seenCount: number): boolean {
+    if (seenCount === 0) return false;
+    if (this.lastDecision?.poolSource === "catalog_mix_older") return false;
+
+    const unseenDue =
+      this.unseenPicks > 0 && (this.unseenPicks + 1) % this.mixEvery === 0;
+
+    if (unseenCount > 0) {
+      return (this.step + 1) % this.mixEvery === 0;
+    }
+
+    // After the unseen pool drains, allow exactly one final catalog-mix slot
+    // so a small fresh batch still yields to proven older games once.
+    return unseenDue && this.mixPicks === 0;
   }
 
   private context(pool: FypPool): ScoreContext {
@@ -940,17 +1067,23 @@ export class FypSelector {
   }
 
   /**
-   * Pick the next card. UNSEEN first. Only when the unseen pool is empty do we
-   * enter the seen/rotation pool. `force` is used to honour a server-side
-   * decision while keeping this selector's state in sync.
+   * Pick the next card. Unseen games are heavily favoured, but while both
+   * pools exist every 4th slot is reserved for a high-value older game so a
+   * fresh batch cannot hide the rest of the catalog. `force` honours a
+   * server-side decision while keeping local state in sync.
    */
   next(
     force?: { gameId: string; reason: FypReason; score?: number; parts?: FypScoreParts },
   ): FypDecision | null {
     if (this.eligible.length === 0) return null;
 
-    const pool: FypPool = this.unseenPool().length > 0 ? "unseen" : "seen";
-    const candidates = this.pickable(pool);
+    const unseen = this.unseenPool();
+    const seen = this.seenPool();
+    const isCatalogMixSlot = this.catalogMixSlot(unseen.length, seen.length);
+    const pool: FypPool =
+      isCatalogMixSlot || unseen.length === 0 ? "seen" : "unseen";
+    const base = pool === "unseen" ? unseen : seen;
+    const candidates = this.pickable(base);
 
     if (candidates.length === 0) return null;
 
@@ -966,7 +1099,9 @@ export class FypSelector {
         force.parts ??
         (pool === "unseen"
           ? scoreUnseen(chosen, ctx)
-          : scoreSeen(chosen, ctx, this.seenAtMap.get(chosen.id)));
+          : isCatalogMixSlot
+            ? scoreCatalogMix(chosen, ctx)
+            : scoreSeen(chosen, ctx, this.seenAtMap.get(chosen.id)));
     } else if (pool === "unseen") {
       const isDiscoverySlot =
         (this.unseenPicks + 1) % this.discoveryEvery === 0;
@@ -985,7 +1120,7 @@ export class FypSelector {
           scored.sort((a, b) => b.parts.total - a.parts.total);
           chosen = scored[0].game;
           parts = scored[0].parts;
-          reason = "unseen_discovery_slot";
+          reason = "unseen_fresh";
         } else {
           const scored = candidates.map((game) => ({
             game,
@@ -994,7 +1129,7 @@ export class FypSelector {
           scored.sort((a, b) => b.parts.total - a.parts.total);
           chosen = scored[0].game;
           parts = scored[0].parts;
-          reason = parts.taste > 0.35 ? "unseen_taste_match" : "unseen_top_scored";
+          reason = "unseen_ranked";
         }
       } else {
         const scored = candidates.map((game) => ({
@@ -1004,8 +1139,17 @@ export class FypSelector {
         scored.sort((a, b) => b.parts.total - a.parts.total);
         chosen = scored[0].game;
         parts = scored[0].parts;
-        reason = parts.taste > 0.35 ? "unseen_taste_match" : "unseen_top_scored";
+        reason = "unseen_ranked";
       }
+    } else if (isCatalogMixSlot) {
+      const scored = candidates.map((game) => ({
+        game,
+        parts: scoreCatalogMix(game, ctx),
+      }));
+      scored.sort((a, b) => b.parts.total - a.parts.total);
+      chosen = scored[0].game;
+      parts = scored[0].parts;
+      reason = "catalog_mix_older";
     } else {
       const scored = candidates.map((game) => ({
         game,
@@ -1014,7 +1158,7 @@ export class FypSelector {
       scored.sort((a, b) => b.parts.total - a.parts.total);
       chosen = scored[0].game;
       parts = scored[0].parts;
-      reason = "seen_fallback_cycle";
+      reason = "seen_fallback";
     }
 
     this.served.add(chosen.id);
@@ -1022,9 +1166,11 @@ export class FypSelector {
       ...this.servedOrder.filter((id) => id !== chosen.id),
       chosen.id,
     ];
+    this.rememberShown(chosen.id);
     this.lastGameId = chosen.id;
     this.step += 1;
     if (pool === "unseen") this.unseenPicks += 1;
+    if (isCatalogMixSlot) this.mixPicks += 1;
 
     const template = templateOf(chosen);
     if (template) {
@@ -1038,9 +1184,11 @@ export class FypSelector {
       gameId: chosen.id,
       pool,
       reason,
+      poolSource: poolSourceFor(reason),
       score: parts.total,
       parts,
       step: this.step,
+      cooldownSkippedCount: this.lastCooldownSkipped,
     };
 
     return this.lastDecision;
@@ -1057,6 +1205,7 @@ export class FypSelector {
       ...this.servedOrder.filter((id) => id !== gameId),
       gameId,
     ];
+    this.rememberShown(gameId);
   }
 
   /** Remove a game from all future picks ("Not interested", report, etc.). */
@@ -1090,26 +1239,33 @@ export class FypSelector {
     return {
       step: this.step,
       unseenPicks: this.unseenPicks,
+      mixPicks: this.mixPicks,
       servedIds: [...this.servedOrder],
       recentTemplates: [...this.recentTemplates],
       recentCreators: [...this.recentCreators],
+      recentShownIds: [...this.recentShownIds],
       lastGameId: this.lastGameId,
     };
   }
 
   debug(): FypDebug {
     const unseen = this.unseenPool();
-    const pool: FypPool = unseen.length > 0 ? "unseen" : "seen";
-    const pickable = this.pickable(pool);
+    const seen = this.seenPool();
+    const isCatalogMixSlot = this.catalogMixSlot(unseen.length, seen.length);
+    const pool: FypPool = isCatalogMixSlot || unseen.length === 0 ? "seen" : "unseen";
+    const base = pool === "unseen" ? unseen : seen;
+    const pickable = this.pickable(base);
     const ctx = this.context(pool);
     const alternatives = pickable
       .map((game) => ({
         id: game.id,
         title: game.title,
-        pool: (unseen.length > 0 ? "unseen" : "seen") as FypPool,
-        score: (unseen.length > 0
+        pool,
+        score: (pool === "unseen"
           ? scoreUnseen(game, ctx)
-          : scoreSeen(game, ctx, this.seenAtMap.get(game.id))
+          : isCatalogMixSlot
+            ? scoreCatalogMix(game, ctx)
+            : scoreSeen(game, ctx, this.seenAtMap.get(game.id))
         ).total,
       }))
       .sort((a, b) => b.score - a.score)
@@ -1120,9 +1276,11 @@ export class FypSelector {
       eligibleCount: this.eligible.length,
       excludedCount: this.candidateById.size - this.eligible.length,
       unseenCount: unseen.length,
-      seenCount: this.seenPool().length,
+      seenCount: seen.length,
       step: this.step,
       unseenPicks: this.unseenPicks,
+      cooldownSkippedCount: this.lastCooldownSkipped,
+      mixEvery: this.mixEvery,
       lastPick: this.lastDecision
         ? {
             gameId: this.lastDecision.gameId,
@@ -1131,8 +1289,10 @@ export class FypSelector {
               this.lastDecision.gameId,
             pool: this.lastDecision.pool,
             reason: this.lastDecision.reason,
+            poolSource: this.lastDecision.poolSource,
             score: this.lastDecision.score,
             parts: this.lastDecision.parts,
+            cooldownSkippedCount: this.lastDecision.cooldownSkippedCount,
           }
         : null,
       alternatives,
@@ -1162,7 +1322,9 @@ export function rankAll(options: FypSelectorOptions): RankedGame[] {
     result.push({
       ...game,
       score: decision.score,
-      discovery: decision.reason === "unseen_discovery_slot",
+      discovery:
+        decision.reason === "unseen_discovery_slot" ||
+        decision.reason === "unseen_fresh",
       reason: decision.reason,
       pool: decision.pool,
     });
@@ -1176,9 +1338,9 @@ export function formatFypDebug(debug: FypDebug): string {
   return [
     `FYP step ${debug.step} · unseen picks ${debug.unseenPicks}`,
     `published ${debug.totalPublishedCount} · eligible ${debug.eligibleCount} · excluded ${debug.excludedCount}`,
-    `unseen ${debug.unseenCount} · seen ${debug.seenCount}`,
+    `unseen ${debug.unseenCount} · seen ${debug.seenCount} · mix 1/${debug.mixEvery} · cooldownSkipped ${debug.cooldownSkippedCount}`,
     pick
-      ? `picked ${pick.title} [${pick.pool}/${pick.reason}] score ${pick.score.toFixed(2)}`
+      ? `picked ${pick.title} [${pick.poolSource}] score ${pick.score.toFixed(2)}`
       : "no pick yet",
   ].join("\n");
 }
@@ -1195,11 +1357,14 @@ export function logFypDecision(decision: FypDecision, debug: FypDebug): void {
     gameId: decision.gameId,
     pool: decision.pool,
     reason: decision.reason,
+    poolSource: decision.poolSource,
     score: decision.score.toFixed(3),
     parts: decision.parts,
     totalPublishedCount: debug.totalPublishedCount,
     unseenCount: debug.unseenCount,
     seenCount: debug.seenCount,
+    cooldownSkippedCount: decision.cooldownSkippedCount,
+    mixEvery: debug.mixEvery,
     alternatives: debug.alternatives,
   });
 }

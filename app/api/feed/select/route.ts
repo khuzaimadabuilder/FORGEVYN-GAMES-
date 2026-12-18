@@ -44,6 +44,10 @@ const VALID_KINDS: ReadonlySet<string> = new Set<InteractionKind>([
 ]);
 
 const VALID_REASONS: ReadonlySet<string> = new Set<FypReason>([
+  "unseen_fresh",
+  "unseen_ranked",
+  "catalog_mix_older",
+  "seen_fallback",
   "unseen_top_scored",
   "unseen_discovery_slot",
   "unseen_taste_match",
@@ -154,9 +158,11 @@ function stateFrom(value: unknown): Partial<FypState> | undefined {
   return {
     step: num(row.step),
     unseenPicks: num(row.unseenPicks),
+    mixPicks: num(row.mixPicks),
     servedIds: stringArray(row.servedIds, MAX_SEEN_IDS),
     recentTemplates: stringArray(row.recentTemplates, 20),
     recentCreators: stringArray(row.recentCreators, 20),
+    recentShownIds: stringArray(row.recentShownIds, 20),
     lastGameId: str(row.lastGameId, 80) || null,
   };
 }
@@ -240,6 +246,7 @@ export async function POST(request: Request) {
     seed: str(body.seed, 200) || "default",
     now: Date.now(),
     discoveryEvery: Math.max(1, Math.min(10, num(body.discoveryEvery) || 3)),
+    mixEvery: Math.max(2, Math.min(10, num(body.mixEvery) || 4)),
     initialState: stateFrom(body.state),
   });
 
