@@ -195,7 +195,8 @@ export default function FeedPage() {
   const [pending, setPending] = useState<Record<string, boolean>>({});
 
   const router = useRouter();
-  const scrollRef = useRef<HTMLDivElement | null>(null);
+  /** Single 9:16 stage: only one card is ever mounted inside it. */
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const [cardSize, setCardSize] = useState({ width: 0, height: 0 });
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -203,13 +204,14 @@ export default function FeedPage() {
   const pendingViewsRef = useRef<Set<string>>(new Set());
   const viewTimerRef = useRef<number | null>(null);
 
+  /** History of selected cards (for back navigation); only index is rendered. */
   const gamesRef = useRef<FeedGame[]>([]);
   /** Every eligible game for this feed load; the selector picks one slot at a time. */
   const poolRef = useRef<FeedGame[]>([]);
   const selectorRef = useRef<FypSelector | null>(null);
   const lastDecisionRef = useRef<{ gameId: string; reason: FypReason } | null>(null);
-  const appendingRef = useRef(false);
   const activeIndexRef = useRef(0);
+  const navLockRef = useRef(false);
   const refreshSeedRef = useRef<string>("");
   const refreshCountRef = useRef(0);
   const sessionIdRef = useRef<string>("");
@@ -217,7 +219,6 @@ export default function FeedPage() {
   const sessionInteractionsRef = useRef<ViewerInteraction[]>([]);
   const refreshingRef = useRef(false);
   const pullRef = useRef(0);
-  const resetScrollRef = useRef(false);
 
   useEffect(() => {
     gamesRef.current = games;
@@ -231,18 +232,6 @@ export default function FeedPage() {
       );
     });
   }, []);
-
-  // After a pull-to-refresh re-rank, always land back on the new first card
-  // once React has committed the fresh order (scroll anchoring can otherwise
-  // keep the old card offset).
-  useEffect(() => {
-    if (!resetScrollRef.current) return;
-    resetScrollRef.current = false;
-
-    const element = scrollRef.current;
-    if (element) element.scrollTop = 0;
-    setActiveIndex(0);
-  }, [games]);
 
   const flushViews = useCallback(() => {
     if (viewTimerRef.current !== null) {
@@ -261,80 +250,90 @@ export default function FeedPage() {
     });
   }, [userId]);
 
+  // Record an impression exactly once per game id. Keeps local + server
+  // history in sync so the next selection never reuses a seen game as unseen.
+  const markSeen = useCallback(
+    (gameId: string) => {
+      sessionSeenRef.current.add(gameId);
+      selectorRef.current?.markSeen(gameId);
+
+      if (seenRef.current.has(gameId)) return;
+
+      seenRef.current.add(gameId);
+      pendingViewsRef.current.add(gameId);
+      saveLocalSeen([gameId]);
+
+      if (viewTimerRef.current !== null) window.clearTimeout(viewTimerRef.current);
+      viewTimerRef.current = window.setTimeout(() => {
+        void flushViews();
+      }, 4000);
+    },
+    [flushViews],
+  );
+
   // ── FYP slot helpers ──────────────────────────────────────────────────────
-  // Cards are never baked from a static array: each call asks the selector for
-  // the next slot, which always drains the unseen pool before repeats.
+  // A single card is mounted at a time. Every advance asks the selector for a
+  // fresh slot; seen games keep the feed unending once the unseen pool empties.
 
   const appendNext = useCallback(
     (force?: { gameId: string; reason: FypReason; score?: number }) => {
       const selector = selectorRef.current;
-      if (!selector || appendingRef.current) return null;
+      if (!selector) return null;
 
-      appendingRef.current = true;
-      try {
-        const decision = selector.next(force);
-        if (!decision) return null;
+      const decision = selector.next(force);
+      if (!decision) return null;
 
-        const game = poolRef.current.find((item) => item.id === decision.gameId);
-        if (!game) return null;
+      const game = poolRef.current.find((item) => item.id === decision.gameId);
+      if (!game) return null;
 
-        gamesRef.current = [...gamesRef.current, game];
-        setGames(gamesRef.current);
-        lastDecisionRef.current = {
-          gameId: decision.gameId,
-          reason: decision.reason,
-        };
+      gamesRef.current = [...gamesRef.current, game];
+      setGames(gamesRef.current);
+      lastDecisionRef.current = {
+        gameId: decision.gameId,
+        reason: decision.reason,
+      };
 
-        const debug = selector.debug();
-        logFypDecision(decision, debug);
-        setFypDebug(formatFypDebug(debug));
-        return decision;
-      } finally {
-        appendingRef.current = false;
-      }
+      const debug = selector.debug();
+      logFypDecision(decision, debug);
+      setFypDebug(formatFypDebug(debug));
+      return decision;
     },
     [],
   );
 
-  /** Keep a couple of dynamically-selected cards ready beyond the viewport. */
-  const ensureAhead = useCallback(
-    (index: number) => {
-      if (!selectorRef.current) return;
+  const lockNavigation = useCallback(() => {
+    if (navLockRef.current) return false;
+    navLockRef.current = true;
+    window.setTimeout(() => {
+      navLockRef.current = false;
+    }, 220);
+    return true;
+  }, []);
 
-      const target = Math.min(index + 3, poolRef.current.length);
-      let guard = 0;
+  const advance = useCallback(() => {
+    if (!lockNavigation() || refreshingRef.current) return;
+    if (activeGame || reportGame || commentsGame) return;
 
-      while (gamesRef.current.length < target && guard < 20) {
-        if (!appendNext()) break;
-        guard += 1;
-      }
-    },
-    [appendNext],
-  );
+    const current = gamesRef.current[activeIndexRef.current];
+    if (current) markSeen(current.id);
 
-  const goToNext = useCallback(() => {
-    const element = scrollRef.current;
-    const index = element
-      ? Math.max(
-          0,
-          Math.round(element.scrollTop / Math.max(1, element.clientHeight)),
-        )
-      : activeIndexRef.current;
+    const decision = appendNext();
+    if (!decision) return;
 
-    activeIndexRef.current = index;
-    // We are about to land on index + 1: fill beyond that destination.
-    ensureAhead(index + 1);
+    activeIndexRef.current = gamesRef.current.length - 1;
+    setActiveIndex(activeIndexRef.current);
+  }, [activeGame, appendNext, commentsGame, lockNavigation, markSeen, reportGame]);
 
-    if (element && gamesRef.current.length > index + 1) {
-      const nextIndex = index + 1;
-      activeIndexRef.current = nextIndex;
-      setActiveIndex(nextIndex);
-      element.scrollTo({
-        top: nextIndex * element.clientHeight,
-        behavior: "auto",
-      });
-    }
-  }, [ensureAhead]);
+  const goBack = useCallback(() => {
+    if (!lockNavigation() || refreshingRef.current) return;
+    if (activeGame || reportGame || commentsGame) return;
+
+    const previous = Math.max(0, activeIndexRef.current - 1);
+    if (previous === activeIndexRef.current) return;
+
+    activeIndexRef.current = previous;
+    setActiveIndex(previous);
+  }, [activeGame, commentsGame, lockNavigation, reportGame]);
 
   // FYP bootstrap: fetch candidates + signals, ask the server-side selector
   // for slot #1 (with the viewer's seen ids), then continue locally per scroll.
@@ -384,8 +383,10 @@ export default function FeedPage() {
         );
         seenRef.current = new Set(result.seenIds);
         poolRef.current = result.candidates;
+        const previousQueue = gamesRef.current;
         gamesRef.current = [];
-        setGames([]);
+        // Do NOT clear `games` here: on refresh the current card stays mounted
+        // until the freshly selected one is ready (no "No games yet" flash).
         selectorRef.current = null;
         lastDecisionRef.current = null;
 
@@ -461,14 +462,18 @@ export default function FeedPage() {
           appendNext(force);
         }
 
-        ensureAhead(activeIndexRef.current);
+        // If reselection failed, keep showing the previous queue rather than
+        // blanking the stage.
+        if (gamesRef.current.length === 0 && previousQueue.length > 0) {
+          gamesRef.current = previousQueue;
+        }
+
+        activeIndexRef.current = 0;
+        setActiveIndex(0);
 
         if (refresh) {
           sessionSeenRef.current = new Set();
           sessionInteractionsRef.current = [];
-          resetScrollRef.current = true;
-          activeIndexRef.current = 0;
-          setActiveIndex(0);
         }
       } catch (loadError) {
         if (!refresh) {
@@ -482,7 +487,7 @@ export default function FeedPage() {
         if (!refresh) setLoading(false);
       }
     },
-    [appendNext, ensureAhead, userId],
+    [appendNext, userId],
   );
 
   const refreshFeed = useCallback(async () => {
@@ -521,30 +526,6 @@ export default function FeedPage() {
       }
     },
     [userId],
-  );
-
-  const markSeen = useCallback(
-    (gameId: string) => {
-      sessionSeenRef.current.add(gameId);
-      selectorRef.current?.markSeen(gameId);
-
-      if (seenRef.current.has(gameId)) {
-        ensureAhead(activeIndexRef.current);
-        return;
-      }
-
-      seenRef.current.add(gameId);
-      pendingViewsRef.current.add(gameId);
-      saveLocalSeen([gameId]);
-
-      if (viewTimerRef.current !== null) window.clearTimeout(viewTimerRef.current);
-      viewTimerRef.current = window.setTimeout(() => {
-        void flushViews();
-      }, 4000);
-
-      ensureAhead(activeIndexRef.current);
-    },
-    [ensureAhead, flushViews],
   );
 
   const trackInteraction = useCallback(
@@ -692,13 +673,28 @@ export default function FeedPage() {
     trackInteraction(game, "complete");
   }
 
+  // Removing a game from the feed also needs a replacement card immediately,
+  // because only the current card is mounted.
+  function replaceCurrentCard() {
+    appendNext();
+
+    if (gamesRef.current.length === 0) {
+      activeIndexRef.current = 0;
+      setActiveIndex(0);
+      return;
+    }
+
+    activeIndexRef.current = gamesRef.current.length - 1;
+    setActiveIndex(activeIndexRef.current);
+    setGames(gamesRef.current);
+  }
+
   function handleNotInterested(game: FeedGame) {
     trackInteraction(game, "not_interested");
     selectorRef.current?.remove(game.id);
     poolRef.current = poolRef.current.filter((item) => item.id !== game.id);
     gamesRef.current = gamesRef.current.filter((item) => item.id !== game.id);
-    setGames(gamesRef.current);
-    ensureAhead(activeIndexRef.current);
+    replaceCurrentCard();
     showToast("Got it — we'll show fewer games like this.", "success");
   }
 
@@ -711,8 +707,7 @@ export default function FeedPage() {
     gamesRef.current = gamesRef.current.filter(
       (item) => item.creator_id !== game.creator_id,
     );
-    setGames(gamesRef.current);
-    ensureAhead(activeIndexRef.current);
+    replaceCurrentCard();
     showToast(
       game.creator_username
         ? `Hidden — you'll see fewer games from @${game.creator_username}.`
@@ -739,7 +734,6 @@ export default function FeedPage() {
     trackInteraction(game, "report");
     selectorRef.current?.remove(game.id);
     poolRef.current = poolRef.current.filter((item) => item.id !== game.id);
-    ensureAhead(activeIndexRef.current);
   }
 
   // Lock page scroll while the player modal is open.
@@ -771,9 +765,9 @@ export default function FeedPage() {
     router.push(`/search?q=${encodeURIComponent(`#${tag.replace(/^#/, "")}`)}`);
   };
 
-  // Fit exactly one 9:16 card inside the viewport area.
+  // Fit exactly one 9:16 card inside the single-card stage.
   useEffect(() => {
-    const element = scrollRef.current;
+    const element = stageRef.current;
     if (!element) return;
 
     const update = () => {
@@ -792,36 +786,10 @@ export default function FeedPage() {
     return () => observer.disconnect();
   }, [loading]);
 
-  // Track which game is on screen, mark it seen and select the next unseen
-  // slot dynamically as the user approaches the end of the loaded queue.
+  // Keyboard navigation: one card per key press, except while typing.
   useEffect(() => {
-    const element = scrollRef.current;
-    if (!element) return;
-
-    const onScroll = () => {
-      const index = Math.max(
-        0,
-        Math.min(
-          Math.max(0, gamesRef.current.length - 1),
-          Math.round(element.scrollTop / Math.max(1, element.clientHeight)),
-        ),
-      );
-      activeIndexRef.current = index;
-      setActiveIndex((current) => (current === index ? current : index));
-      ensureAhead(index);
-    };
-
-    element.addEventListener("scroll", onScroll, { passive: true });
-    return () => element.removeEventListener("scroll", onScroll);
-  }, [ensureAhead, loading]);
-
-  // Keyboard ArrowUp / ArrowDown moves exactly one game.
-  useEffect(() => {
-    const element = scrollRef.current;
-    if (!element) return;
-
     const onKeyDown = (event: KeyboardEvent) => {
-      if (activeGame || reportGame) return;
+      if (activeGame || reportGame || commentsGame) return;
 
       const target = event.target;
       if (
@@ -834,34 +802,28 @@ export default function FeedPage() {
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
 
       event.preventDefault();
-
-      if (event.key === "ArrowDown") {
-        goToNext();
-      } else {
-        const previous = Math.max(0, activeIndexRef.current - 1);
-        activeIndexRef.current = previous;
-        setActiveIndex(previous);
-        element.scrollTo({ top: previous * element.clientHeight, behavior: "auto" });
-      }
+      if (event.key === "ArrowDown") advance();
+      else goBack();
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeGame, reportGame, loading, goToNext]);
+  }, [activeGame, advance, commentsGame, goBack, loading, reportGame]);
 
-  // Pull-to-refresh: a downward drag from the very top (or an upward wheel
-  // overscroll on desktop) refreshes the ranked feed. Normal vertical swipes
-  // between cards keep their snap navigation.
+  // Touch swipe / wheel navigation. Pulling down from the very top of the
+  // first card refreshes instead of going back.
   useEffect(() => {
-    const element = scrollRef.current;
-    if (!element || loading || games.length === 0) return;
+    const stage = stageRef.current;
+    if (!stage || loading) return;
     if (activeGame || reportGame || commentsGame) return;
 
     const THRESHOLD = 72;
     const MAX_PULL = 124;
+    const SWIPE = 60;
 
-    let touchStartY: number | null = null;
-    let pulling = false;
+    let startY: number | null = null;
+    let startX = 0;
+    let dragging = false;
     let wheelAccum = 0;
     let wheelResetTimer: number | null = null;
 
@@ -871,54 +833,49 @@ export default function FeedPage() {
     };
 
     const onTouchStart = (event: TouchEvent) => {
-      if (refreshingRef.current || event.touches.length !== 1) {
-        touchStartY = null;
+      if (navLockRef.current || refreshingRef.current || event.touches.length !== 1) {
+        startY = null;
         return;
       }
-
-      touchStartY = element.scrollTop <= 0 ? event.touches[0].clientY : null;
-      pulling = false;
+      startY = event.touches[0].clientY;
+      startX = event.touches[0].clientX;
+      dragging = false;
     };
 
     const onTouchMove = (event: TouchEvent) => {
-      if (touchStartY === null || event.touches.length !== 1) return;
+      if (startY === null || event.touches.length !== 1) return;
 
-      if (element.scrollTop > 0) {
-        touchStartY = null;
-        if (pulling) {
-          pulling = false;
-          setPullActive(false);
-          setPull(0);
-        }
+      const dy = event.touches[0].clientY - startY;
+      const dx = event.touches[0].clientX - startX;
+
+      if (Math.abs(dx) > Math.abs(dy)) {
+        startY = null;
         return;
       }
 
-      const delta = event.touches[0].clientY - touchStartY;
-
-      if (delta <= 0) {
-        if (pulling) {
-          pulling = false;
-          setPullActive(false);
-          setPull(0);
+      if (dy > 6) {
+        dragging = true;
+        if (activeIndexRef.current === 0) {
+          if (event.cancelable) event.preventDefault();
+          setPullActive(true);
+          setPull(Math.min(MAX_PULL, Math.pow(dy, 0.86) * 1.05));
         }
-        return;
-      }
-
-      if (delta > 6) {
-        pulling = true;
-        setPullActive(true);
-        if (event.cancelable) event.preventDefault();
-        const damped = Math.min(MAX_PULL, Math.pow(delta, 0.86) * 1.05);
-        setPull(damped);
+      } else if (dy < -6) {
+        dragging = true;
       }
     };
 
-    const finishTouch = () => {
-      if (touchStartY === null) return;
-      touchStartY = null;
+    const finishTouch = (event: TouchEvent) => {
+      if (startY === null) return;
 
-      const shouldRefresh = pulling && pullRef.current >= THRESHOLD && !refreshingRef.current;
-      pulling = false;
+      const dy = (event.changedTouches[0]?.clientY ?? startY) - startY;
+      const shouldRefresh =
+        dragging &&
+        activeIndexRef.current === 0 &&
+        pullRef.current >= THRESHOLD;
+
+      startY = null;
+      dragging = false;
       setPullActive(false);
 
       if (shouldRefresh) {
@@ -930,21 +887,33 @@ export default function FeedPage() {
           }
         }
         void refreshFeed();
-      } else {
         setPull(0);
+        return;
       }
+
+      setPull(0);
+      if (dy <= -SWIPE) advance();
+      else if (dy >= SWIPE) goBack();
     };
 
     const onWheel = (event: WheelEvent) => {
-      if (refreshingRef.current) return;
+      if (refreshingRef.current || navLockRef.current) return;
 
-      if (element.scrollTop > 0 || event.deltaY >= 0) {
+      if (event.deltaY > 40) {
         wheelAccum = 0;
+        advance();
+        return;
+      }
+
+      if (event.deltaY >= -40) return;
+
+      if (activeIndexRef.current > 0) {
+        wheelAccum = 0;
+        goBack();
         return;
       }
 
       wheelAccum += -event.deltaY;
-
       if (wheelResetTimer !== null) window.clearTimeout(wheelResetTimer);
       wheelResetTimer = window.setTimeout(() => {
         wheelAccum = 0;
@@ -956,21 +925,21 @@ export default function FeedPage() {
       }
     };
 
-    element.addEventListener("touchstart", onTouchStart, { passive: true });
-    element.addEventListener("touchmove", onTouchMove, { passive: false });
-    element.addEventListener("touchend", finishTouch, { passive: true });
-    element.addEventListener("touchcancel", finishTouch, { passive: true });
-    element.addEventListener("wheel", onWheel, { passive: true });
+    stage.addEventListener("touchstart", onTouchStart, { passive: true });
+    stage.addEventListener("touchmove", onTouchMove, { passive: false });
+    stage.addEventListener("touchend", finishTouch, { passive: true });
+    stage.addEventListener("touchcancel", finishTouch, { passive: true });
+    stage.addEventListener("wheel", onWheel, { passive: true });
 
     return () => {
-      element.removeEventListener("touchstart", onTouchStart);
-      element.removeEventListener("touchmove", onTouchMove);
-      element.removeEventListener("touchend", finishTouch);
-      element.removeEventListener("touchcancel", finishTouch);
-      element.removeEventListener("wheel", onWheel);
+      stage.removeEventListener("touchstart", onTouchStart);
+      stage.removeEventListener("touchmove", onTouchMove);
+      stage.removeEventListener("touchend", finishTouch);
+      stage.removeEventListener("touchcancel", finishTouch);
+      stage.removeEventListener("wheel", onWheel);
       if (wheelResetTimer !== null) window.clearTimeout(wheelResetTimer);
     };
-  }, [activeGame, commentsGame, games.length, loading, refreshFeed, reportGame]);
+  }, [activeGame, advance, commentsGame, goBack, loading, refreshFeed, reportGame]);
 
   function openReport(game: FeedGame) {
     if (!user) {
@@ -985,27 +954,26 @@ export default function FeedPage() {
     if (!activeGame) return;
 
     markSeen(activeGame.id);
-
-    const index = gamesRef.current.findIndex((game) => game.id === activeGame.id);
-    ensureAhead(index + 1);
-
-    const next = gamesRef.current[index + 1] ?? null;
-    setActiveGame(next);
+    const decision = appendNext();
+    const next = decision
+      ? gamesRef.current[gamesRef.current.length - 1]
+      : null;
 
     if (next) {
-      const element = scrollRef.current;
-      if (element) {
-        activeIndexRef.current = index + 1;
-        setActiveIndex(index + 1);
-        element.scrollTo({ top: (index + 1) * element.clientHeight, behavior: "auto" });
-      }
+      activeIndexRef.current = gamesRef.current.length - 1;
+      setActiveIndex(activeIndexRef.current);
     }
+
+    setActiveGame(next);
   }
 
   const cardStyle: CSSProperties | undefined =
     cardSize.width > 0
       ? { width: cardSize.width, height: cardSize.height }
       : undefined;
+
+  // Exactly one card is ever rendered: the active slot of the selection queue.
+  const currentGame = games[activeIndex] ?? games[0] ?? null;
 
   return (
     <div className="relative flex flex-1 flex-col">
@@ -1042,7 +1010,7 @@ export default function FeedPage() {
         </div>
       )}
 
-      {games.length > 0 && activeIndex === 0 && !refreshing && pullDistance === 0 && (
+      {currentGame && !refreshing && pullDistance === 0 && (
         <button
           type="button"
           onClick={() => void refreshFeed()}
@@ -1054,66 +1022,53 @@ export default function FeedPage() {
         </button>
       )}
 
-      {loading ? (
+      {loading && !currentGame ? (
         <div className="flex flex-1 items-center justify-center px-4">
           <FeedSkeleton />
         </div>
-      ) : error ? (
+      ) : error && !currentGame ? (
         <div className="flex flex-1 items-center justify-center px-4">
           <FeedError message={error} onRetry={retryFetch} />
         </div>
-      ) : games.length === 0 ? (
+      ) : !currentGame ? (
         <div className="flex flex-1 items-center justify-center px-4">
           <EmptyState />
         </div>
       ) : (
         <div
-          ref={scrollRef}
-          className={`h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain sm:h-dvh ${
-            pullActive || pullDistance > 0 || refreshing
-              ? "snap-none"
-              : "snap-y snap-mandatory"
-          }`}
-          style={{ overflowAnchor: "none" }}
+          ref={stageRef}
+          className="relative h-[calc(100dvh-4rem)] w-full touch-pan-x overflow-hidden sm:h-dvh"
           aria-label="Game feed"
+          aria-live="polite"
         >
           <div
-            className="will-change-transform"
-            style={{ transform: `translateY(${pullDistance}px)` }}
+            className="flex h-full w-full items-center justify-center px-3 py-2"
+            style={{
+              transform: `translateY(${pullDistance}px)`,
+              transition: pullActive ? "none" : "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)",
+            }}
           >
-            {games.map((game) => {
-              const liked = likedIds.has(game.id);
-              const saved = savedIds.has(game.id);
-              const likePending = Boolean(pending[`liked:${game.id}`]);
-              const savePending = Boolean(pending[`saved:${game.id}`]);
-
-              return (
-                <div
-                  key={game.id}
-                  className="flex h-full snap-start snap-always items-center justify-center px-3 py-2"
-                >
-                  <ShortsCard
-                    game={game}
-                    cardStyle={cardStyle}
-                    liked={liked}
-                    saved={saved}
-                    likeDisabled={Boolean(user) && (!reactionsReady || likePending)}
-                    saveDisabled={Boolean(user) && (!reactionsReady || savePending)}
-                    onPlay={() => handlePlay(game)}
-                    onLike={() => toggleReaction("liked", game.id)}
-                    onSave={() => toggleReaction("saved", game.id)}
-                    onTag={openTag}
-                    onReport={() => openReport(game)}
-                    onComments={() => setCommentsGame(game)}
-                    onSeen={() => markSeen(game.id)}
-                    onDwell={(ms, opened) => handleCardDwell(game, ms, opened)}
-                    onShare={() => handleShare(game)}
-                    onNotInterested={() => handleNotInterested(game)}
-                    onHideCreator={() => handleHideCreator(game)}
-                  />
-                </div>
-              );
-            })}
+            <div key={currentGame.id} className="animate-card-in">
+              <ShortsCard
+                game={currentGame}
+                cardStyle={cardStyle}
+                liked={likedIds.has(currentGame.id)}
+                saved={savedIds.has(currentGame.id)}
+                likeDisabled={Boolean(user) && (!reactionsReady || Boolean(pending[`liked:${currentGame.id}`]))}
+                saveDisabled={Boolean(user) && (!reactionsReady || Boolean(pending[`saved:${currentGame.id}`]))}
+                onPlay={() => handlePlay(currentGame)}
+                onLike={() => toggleReaction("liked", currentGame.id)}
+                onSave={() => toggleReaction("saved", currentGame.id)}
+                onTag={openTag}
+                onReport={() => openReport(currentGame)}
+                onComments={() => setCommentsGame(currentGame)}
+                onSeen={() => markSeen(currentGame.id)}
+                onDwell={(ms, opened) => handleCardDwell(currentGame, ms, opened)}
+                onShare={() => handleShare(currentGame)}
+                onNotInterested={() => handleNotInterested(currentGame)}
+                onHideCreator={() => handleHideCreator(currentGame)}
+              />
+            </div>
           </div>
         </div>
       )}

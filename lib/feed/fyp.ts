@@ -251,7 +251,9 @@ function jitter(seed: string, step: number, id: string): number {
  */
 function gumbelJitter(seed: string, step: number, id: string): number {
   const u = clamp(jitter(seed, step, id), 1e-9, 1 - 1e-9);
-  return 0.85 * (-Math.log(-Math.log(u)) - 0.5772156649);
+  // Bounded so exploration never overrides a large cold-start advantage
+  // (a legacy high-play game must not randomly win over unseen new games).
+  return clamp(0.75 * (-Math.log(-Math.log(u)) - 0.5772156649), -0.85, 0.85);
 }
 
 function tagsOf(game: FypCandidate): string[] {
@@ -776,33 +778,36 @@ function scoreSeen(
   // Session recency dominates: the game served longest ago goes first. Wall
   // clock recency is a secondary tie-breaker for history from earlier visits.
   const orderIndex = ctx.servedOrder.indexOf(game.id);
+  // Least-recently-served gets a *nudge*, not a rigid slot. Together with
+  // taste/quality and seeded Gumbel noise this avoids a mechanical
+  // A -> B -> A -> B loop whenever more than two games are available.
   const orderScore =
     orderIndex < 0
-      ? 2.5
+      ? 1.2
       : clamp(
-          (3.5 * (ctx.servedOrder.length - 1 - orderIndex)) /
+          (1.8 * (ctx.servedOrder.length - 1 - orderIndex)) /
             Math.max(1, ctx.servedOrder.length - 1),
           0,
-          3.5,
+          1.8,
         );
   const clockRecency = seenAt
     ? clamp(Math.log1p(Math.max(0, (Date.now() - seenAt) / HOUR_MS) / 2), 0, 1.2)
     : 1.2;
-  const seenRecency = orderScore + clockRecency * 0.5;
+  const seenRecency = orderScore + clockRecency * 0.35;
   const quality = qualityOf(game, ctx);
   const taste = tasteOf(game, ctx);
 
   return partsFrom({
-    quality: quality * 0.35,
-    taste: taste * 0.7,
-    freshness: freshnessOf(game, ctx.now) * 0.15,
+    quality: quality * 0.55,
+    taste: taste * 1.05,
+    freshness: freshnessOf(game, ctx.now) * 0.2,
     // Cold-start already did its job in the unseen pool; it must not keep the
     // same few new games on top forever once everything has been seen.
     coldStart: 0,
     country: countryOf(game, ctx) * 0.3,
     moderation: moderationOf(game),
     antiClump: antiClumpOf(game, ctx),
-    jitter: (jitter(`${ctx.seed}|seen`, ctx.step, game.id) - 0.5) * 0.8,
+    jitter: 0.55 * (gumbelJitter(`${ctx.seed}|seen`, ctx.step, game.id) / 0.85),
     seenRecency,
   });
 }
@@ -1139,13 +1144,20 @@ export class FypSelector {
 export function rankAll(options: FypSelectorOptions): RankedGame[] {
   const selector = new FypSelector(options);
   const result: RankedGame[] = [];
+  const used = new Set<string>();
+  const maxSteps = Math.max(1, options.candidates.length * 3);
 
-  for (let index = 0; index < options.candidates.length; index += 1) {
+  // The feed itself is unending, but list consumers (Search, fallbacks) need a
+  // finite unique ordering, so skip repeats once every game has been covered.
+  for (let index = 0; index < maxSteps && used.size < options.candidates.length; index += 1) {
     const decision = selector.next();
     if (!decision) break;
 
     const game = options.candidates.find((item) => item.id === decision.gameId);
     if (!game) break;
+
+    if (used.has(game.id)) continue;
+    used.add(game.id);
 
     result.push({
       ...game,
