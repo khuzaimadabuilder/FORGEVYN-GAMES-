@@ -187,7 +187,13 @@ export default function FeedPage() {
   const [commentsGame, setCommentsGame] = useState<FeedGame | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [pullDistance, setPullDistance] = useState(0);
-  const [pullActive, setPullActive] = useState(false);
+  /** Live drag offset and the slide-in neighbour for TikTok-style physics. */
+  const [dragY, setDragY] = useState(0);
+  const [animating, setAnimating] = useState(false);
+  const [sliding, setSliding] = useState<{
+    direction: 1 | -1;
+    game: FeedGame;
+  } | null>(null);
   const [fypDebug, setFypDebug] = useState("");
   const [showFypDebug, setShowFypDebug] = useState(false);
 
@@ -212,6 +218,17 @@ export default function FeedPage() {
   const lastDecisionRef = useRef<{ gameId: string; reason: FypReason } | null>(null);
   const activeIndexRef = useRef(0);
   const navLockRef = useRef(false);
+  const dragRef = useRef({
+    active: false,
+    startY: 0,
+    lastY: 0,
+    lastAt: 0,
+    velocity: 0,
+    direction: 0 as 0 | 1 | -1,
+  });
+  const slideTimerRef = useRef<number | null>(null);
+  const stageHeightRef = useRef(0);
+  const refreshFeedRef = useRef<() => void>(() => {});
   const refreshSeedRef = useRef<string>("");
   const refreshCountRef = useRef(0);
   const sessionIdRef = useRef<string>("");
@@ -306,34 +323,183 @@ export default function FeedPage() {
     navLockRef.current = true;
     window.setTimeout(() => {
       navLockRef.current = false;
-    }, 220);
+    }, 280);
     return true;
   }, []);
 
-  const advance = useCallback(() => {
-    if (!lockNavigation() || refreshingRef.current) return;
-    if (activeGame || reportGame || commentsGame) return;
+  const setPullValue = useCallback((value: number) => {
+    pullRef.current = value;
+    setPullDistance(value);
+  }, []);
 
-    const current = gamesRef.current[activeIndexRef.current];
-    if (current) markSeen(current.id);
+  const clearSlideTimer = useCallback(() => {
+    if (slideTimerRef.current !== null) {
+      window.clearTimeout(slideTimerRef.current);
+      slideTimerRef.current = null;
+    }
+  }, []);
 
-    const decision = appendNext();
-    if (!decision) return;
+  /** Mount the neighbouring card directly below/above the active one. */
+  const prepareNeighbor = useCallback(
+    (direction: 1 | -1) => {
+      const index = activeIndexRef.current;
 
-    activeIndexRef.current = gamesRef.current.length - 1;
-    setActiveIndex(activeIndexRef.current);
-  }, [activeGame, appendNext, commentsGame, lockNavigation, markSeen, reportGame]);
+      if (direction === 1) {
+        if (gamesRef.current.length <= index + 1) {
+          if (!appendNext()) return null;
+        }
+        const next = gamesRef.current[index + 1];
+        if (next) setSliding({ direction, game: next });
+        return next;
+      }
 
-  const goBack = useCallback(() => {
-    if (!lockNavigation() || refreshingRef.current) return;
-    if (activeGame || reportGame || commentsGame) return;
+      const previous = gamesRef.current[index - 1];
+      if (!previous) return null;
+      setSliding({ direction, game: previous });
+      return previous;
+    },
+    [appendNext],
+  );
 
-    const previous = Math.max(0, activeIndexRef.current - 1);
-    if (previous === activeIndexRef.current) return;
+  /** Animate the track to the neighbour, commit after the transition ends. */
+  const commitSlide = useCallback(
+    (direction: 1 | -1) => {
+      const height = stageHeightRef.current;
+      const fromIndex = activeIndexRef.current;
+      const targetIndex = fromIndex + direction;
 
-    activeIndexRef.current = previous;
-    setActiveIndex(previous);
-  }, [activeGame, commentsGame, lockNavigation, reportGame]);
+      setAnimating(true);
+      setDragY(direction === 1 ? -height : height);
+
+      clearSlideTimer();
+      slideTimerRef.current = window.setTimeout(() => {
+        // The old iframe stays mounted until here: no cut or flicker.
+        if (direction === 1) {
+          const outgoing = gamesRef.current[fromIndex];
+          if (outgoing) markSeen(outgoing.id);
+        }
+
+        activeIndexRef.current = targetIndex;
+        setActiveIndex(targetIndex);
+        setAnimating(false);
+        setSliding(null);
+        setDragY(0);
+        slideTimerRef.current = null;
+      }, 260);
+    },
+    [clearSlideTimer, markSeen],
+  );
+
+  const cancelSlide = useCallback(() => {
+    clearSlideTimer();
+    setAnimating(true);
+    setDragY(0);
+    slideTimerRef.current = window.setTimeout(() => {
+      setAnimating(false);
+      setSliding(null);
+      slideTimerRef.current = null;
+    }, 260);
+  }, [clearSlideTimer]);
+
+  const slideTo = useCallback(
+    (direction: 1 | -1) => {
+      if (!lockNavigation() || refreshingRef.current || sliding) return;
+      if (activeGame || reportGame || commentsGame) return;
+      if (direction === -1 && activeIndexRef.current === 0) return;
+
+      if (!prepareNeighbor(direction)) return;
+      commitSlide(direction);
+    },
+    [activeGame, commentsGame, commitSlide, lockNavigation, prepareNeighbor, reportGame, sliding],
+  );
+
+  const startDrag = useCallback(
+    (clientY: number) => {
+      if (refreshingRef.current || sliding) return;
+      if (activeGame || reportGame || commentsGame) return;
+
+      dragRef.current = {
+        active: true,
+        startY: clientY,
+        lastY: clientY,
+        lastAt: performance.now(),
+        velocity: 0,
+        direction: 0,
+      };
+      setAnimating(false);
+    },
+    [activeGame, commentsGame, reportGame, sliding],
+  );
+
+  const moveDrag = useCallback(
+    (clientY: number, cancelable: boolean) => {
+      const drag = dragRef.current;
+      if (!drag.active) return;
+
+      const now = performance.now();
+      const elapsed = Math.max(1, now - drag.lastAt);
+      drag.velocity = (clientY - drag.lastY) / elapsed;
+      drag.lastY = clientY;
+      drag.lastAt = now;
+
+      const delta = clientY - drag.startY;
+      if (Math.abs(delta) < 6) return;
+
+      const direction: 1 | -1 = delta < 0 ? 1 : -1;
+
+      // Downward pull on the very first card is refresh, not navigation.
+      if (direction === -1 && activeIndexRef.current === 0) {
+        drag.direction = 0;
+        // `cancelable` is handled by the native touch/pointer listeners.
+        void cancelable;
+        setPullValue(Math.min(124, Math.pow(delta, 0.86) * 1.05));
+        return;
+      }
+
+      if (drag.direction === 0) {
+        drag.direction = direction;
+        prepareNeighbor(direction);
+      }
+
+      const limit = stageHeightRef.current * 1.2;
+      setDragY(Math.max(-limit, Math.min(limit, delta)));
+    },
+    [prepareNeighbor, setPullValue],
+  );
+
+  const endDrag = useCallback(
+    (clientY: number) => {
+      const drag = dragRef.current;
+      if (!drag.active) return;
+
+      const delta = clientY - drag.startY;
+      drag.active = false;
+
+      if (
+        drag.direction === 0 &&
+        activeIndexRef.current === 0 &&
+        pullRef.current >= 72
+      ) {
+        setPullValue(0);
+        refreshFeedRef.current();
+        return;
+      }
+
+      setPullValue(0);
+      if (drag.direction === 0) return;
+
+      const threshold = stageHeightRef.current * 0.22;
+      const flick =
+        drag.direction === 1 ? drag.velocity < -0.45 : drag.velocity > 0.45;
+
+      if (Math.abs(delta) >= threshold || flick) {
+        commitSlide(drag.direction);
+      } else {
+        cancelSlide();
+      }
+    },
+    [cancelSlide, commitSlide, setPullValue],
+  );
 
   // FYP bootstrap: fetch candidates + signals, ask the server-side selector
   // for slot #1 (with the viewer's seen ids), then continue locally per scroll.
@@ -494,6 +660,10 @@ export default function FeedPage() {
     if (refreshingRef.current) return;
 
     refreshingRef.current = true;
+    clearSlideTimer();
+    setSliding(null);
+    setAnimating(false);
+    setDragY(0);
     setRefreshing(true);
     flushViews();
 
@@ -504,9 +674,12 @@ export default function FeedPage() {
       setRefreshing(false);
       pullRef.current = 0;
       setPullDistance(0);
-      setPullActive(false);
     }
-  }, [flushViews, load]);
+  }, [clearSlideTimer, flushViews, load]);
+
+  useEffect(() => {
+    refreshFeedRef.current = () => void refreshFeed();
+  }, [refreshFeed]);
 
   useEffect(() => {
     // Defer the initial fetch so the effect body never sets state synchronously.
@@ -777,6 +950,7 @@ export default function FeedPage() {
 
       const cardWidth = Math.min(width - 24, ((height - 16) * 9) / 16, 440);
       setCardSize({ width: cardWidth, height: (cardWidth * 16) / 9 });
+      stageHeightRef.current = height;
     };
 
     queueMicrotask(update);
@@ -802,98 +976,68 @@ export default function FeedPage() {
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
 
       event.preventDefault();
-      if (event.key === "ArrowDown") advance();
-      else goBack();
+      if (event.key === "ArrowDown") slideTo(1);
+      else slideTo(-1);
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeGame, advance, commentsGame, goBack, loading, reportGame]);
+  }, [activeGame, commentsGame, loading, reportGame, slideTo]);
 
-  // Touch swipe / wheel navigation. Pulling down from the very top of the
-  // first card refreshes instead of going back.
+  // Touch + pointer drag with live tracking. Touch events are primary on
+  // phones; pointer events cover mouse/pen without double-handling touches.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || loading) return;
     if (activeGame || reportGame || commentsGame) return;
 
-    const THRESHOLD = 72;
-    const MAX_PULL = 124;
-    const SWIPE = 60;
-
-    let startY: number | null = null;
-    let startX = 0;
-    let dragging = false;
     let wheelAccum = 0;
     let wheelResetTimer: number | null = null;
 
-    const setPull = (value: number) => {
-      pullRef.current = value;
-      setPullDistance(value);
-    };
-
     const onTouchStart = (event: TouchEvent) => {
-      if (navLockRef.current || refreshingRef.current || event.touches.length !== 1) {
-        startY = null;
-        return;
-      }
-      startY = event.touches[0].clientY;
-      startX = event.touches[0].clientX;
-      dragging = false;
+      if (event.touches.length !== 1) return;
+      startDrag(event.touches[0].clientY);
     };
 
     const onTouchMove = (event: TouchEvent) => {
-      if (startY === null || event.touches.length !== 1) return;
+      if (event.touches.length !== 1) return;
+      moveDrag(event.touches[0].clientY, true);
+      if (dragRef.current.active && event.cancelable) event.preventDefault();
+    };
 
-      const dy = event.touches[0].clientY - startY;
-      const dx = event.touches[0].clientX - startX;
+    const onTouchEnd = (event: TouchEvent) => {
+      endDrag(event.changedTouches[0]?.clientY ?? dragRef.current.startY);
+    };
 
-      if (Math.abs(dx) > Math.abs(dy)) {
-        startY = null;
-        return;
-      }
-
-      if (dy > 6) {
-        dragging = true;
-        if (activeIndexRef.current === 0) {
-          if (event.cancelable) event.preventDefault();
-          setPullActive(true);
-          setPull(Math.min(MAX_PULL, Math.pow(dy, 0.86) * 1.05));
-        }
-      } else if (dy < -6) {
-        dragging = true;
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.pointerType === "touch" || event.button !== 0) return;
+      startDrag(event.clientY);
+      try {
+        stage.setPointerCapture(event.pointerId);
+      } catch {
+        // Capture is best-effort.
       }
     };
 
-    const finishTouch = (event: TouchEvent) => {
-      if (startY === null) return;
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      moveDrag(event.clientY, true);
+      if (dragRef.current.active && event.cancelable) event.preventDefault();
+    };
 
-      const dy = (event.changedTouches[0]?.clientY ?? startY) - startY;
-      const shouldRefresh =
-        dragging &&
-        activeIndexRef.current === 0 &&
-        pullRef.current >= THRESHOLD;
-
-      startY = null;
-      dragging = false;
-      setPullActive(false);
-
-      if (shouldRefresh) {
-        if (typeof navigator !== "undefined" && "vibrate" in navigator) {
-          try {
-            navigator.vibrate(12);
-          } catch {
-            // Vibration is optional.
-          }
-        }
-        void refreshFeed();
-        setPull(0);
-        return;
+    const onPointerUp = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      endDrag(event.clientY);
+      try {
+        stage.releasePointerCapture(event.pointerId);
+      } catch {
+        // Capture is best-effort.
       }
+    };
 
-      setPull(0);
-      if (dy <= -SWIPE) advance();
-      else if (dy >= SWIPE) goBack();
+    const onPointerCancel = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      endDrag(event.clientY);
     };
 
     const onWheel = (event: WheelEvent) => {
@@ -901,7 +1045,7 @@ export default function FeedPage() {
 
       if (event.deltaY > 40) {
         wheelAccum = 0;
-        advance();
+        slideTo(1);
         return;
       }
 
@@ -909,7 +1053,7 @@ export default function FeedPage() {
 
       if (activeIndexRef.current > 0) {
         wheelAccum = 0;
-        goBack();
+        slideTo(-1);
         return;
       }
 
@@ -927,19 +1071,37 @@ export default function FeedPage() {
 
     stage.addEventListener("touchstart", onTouchStart, { passive: true });
     stage.addEventListener("touchmove", onTouchMove, { passive: false });
-    stage.addEventListener("touchend", finishTouch, { passive: true });
-    stage.addEventListener("touchcancel", finishTouch, { passive: true });
+    stage.addEventListener("touchend", onTouchEnd, { passive: true });
+    stage.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    stage.addEventListener("pointerdown", onPointerDown);
+    stage.addEventListener("pointermove", onPointerMove);
+    stage.addEventListener("pointerup", onPointerUp);
+    stage.addEventListener("pointercancel", onPointerCancel);
     stage.addEventListener("wheel", onWheel, { passive: true });
 
     return () => {
       stage.removeEventListener("touchstart", onTouchStart);
       stage.removeEventListener("touchmove", onTouchMove);
-      stage.removeEventListener("touchend", finishTouch);
-      stage.removeEventListener("touchcancel", finishTouch);
+      stage.removeEventListener("touchend", onTouchEnd);
+      stage.removeEventListener("touchcancel", onTouchEnd);
+      stage.removeEventListener("pointerdown", onPointerDown);
+      stage.removeEventListener("pointermove", onPointerMove);
+      stage.removeEventListener("pointerup", onPointerUp);
+      stage.removeEventListener("pointercancel", onPointerCancel);
       stage.removeEventListener("wheel", onWheel);
       if (wheelResetTimer !== null) window.clearTimeout(wheelResetTimer);
     };
-  }, [activeGame, advance, commentsGame, goBack, loading, refreshFeed, reportGame]);
+  }, [
+    activeGame,
+    commentsGame,
+    endDrag,
+    loading,
+    moveDrag,
+    refreshFeed,
+    reportGame,
+    slideTo,
+    startDrag,
+  ]);
 
   function openReport(game: FeedGame) {
     if (!user) {
@@ -1042,13 +1204,18 @@ export default function FeedPage() {
           aria-live="polite"
         >
           <div
-            className="flex h-full w-full items-center justify-center px-3 py-2"
+            className="absolute inset-0 will-change-transform"
             style={{
-              transform: `translateY(${pullDistance}px)`,
-              transition: pullActive ? "none" : "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)",
+              transform: `translateY(${dragY + pullDistance}px)`,
+              transition: animating
+                ? "transform 260ms cubic-bezier(0.22, 1, 0.36, 1)"
+                : "none",
             }}
           >
-            <div key={currentGame.id} className="animate-card-in">
+            <div
+              key={`active-${currentGame.id}`}
+              className="absolute inset-x-0 top-0 flex h-full items-center justify-center px-3 py-2"
+            >
               <ShortsCard
                 game={currentGame}
                 cardStyle={cardStyle}
@@ -1069,6 +1236,35 @@ export default function FeedPage() {
                 onHideCreator={() => handleHideCreator(currentGame)}
               />
             </div>
+
+            {sliding && (
+              <div
+                key={`slide-${sliding.game.id}-${sliding.direction}`}
+                className="absolute inset-x-0 flex h-full items-center justify-center px-3 py-2"
+                style={{ top: sliding.direction === 1 ? "100%" : "-100%" }}
+                aria-hidden="true"
+              >
+                <ShortsCard
+                  game={sliding.game}
+                  cardStyle={cardStyle}
+                  liked={likedIds.has(sliding.game.id)}
+                  saved={savedIds.has(sliding.game.id)}
+                  likeDisabled={Boolean(user) && (!reactionsReady || Boolean(pending[`liked:${sliding.game.id}`]))}
+                  saveDisabled={Boolean(user) && (!reactionsReady || Boolean(pending[`saved:${sliding.game.id}`]))}
+                  onPlay={() => handlePlay(sliding.game)}
+                  onLike={() => toggleReaction("liked", sliding.game.id)}
+                  onSave={() => toggleReaction("saved", sliding.game.id)}
+                  onTag={openTag}
+                  onReport={() => openReport(sliding.game)}
+                  onComments={() => setCommentsGame(sliding.game)}
+                  onSeen={() => markSeen(sliding.game.id)}
+                  onDwell={(ms, opened) => handleCardDwell(sliding.game, ms, opened)}
+                  onShare={() => handleShare(sliding.game)}
+                  onNotInterested={() => handleNotInterested(sliding.game)}
+                  onHideCreator={() => handleHideCreator(sliding.game)}
+                />
+              </div>
+            )}
           </div>
         </div>
       )}
