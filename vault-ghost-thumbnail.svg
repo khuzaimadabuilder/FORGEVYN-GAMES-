@@ -1,0 +1,156 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 960" width="540" height="960">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#081719"/>
+      <stop offset="0.55" stop-color="#040d10"/>
+      <stop offset="1" stop-color="#020607"/>
+    </linearGradient>
+    <radialGradient id="doorGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#f0b45a" stop-opacity="0.22"/>
+      <stop offset="0.55" stop-color="#f0b45a" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#f0b45a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="cone" cx="1" cy="0" r="1">
+      <stop offset="0" stop-color="#f0a84a" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#f0a84a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cloak" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a7a78"/>
+      <stop offset="0.6" stop-color="#175153"/>
+      <stop offset="1" stop-color="#0c2c2e"/>
+    </linearGradient>
+    <radialGradient id="floorGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#f0b45a" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#f0b45a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="vig" cx="0.5" cy="0.45" r="0.75">
+      <stop offset="0.55" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.65"/>
+    </radialGradient>
+    <linearGradient id="coin" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffe6a8"/>
+      <stop offset="1" stop-color="#d8902e"/>
+    </linearGradient>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="7" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="soft" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="2.2" result="b"/>
+      <feMerge>
+        <feMergeNode in="b"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <rect width="540" height="960" fill="url(#bg)"/>
+
+  <!-- vault floor -->
+  <g stroke="#1d4d4d" stroke-opacity="0.28" stroke-width="1">
+    <path d="M0 790 H540 M0 830 H540 M0 872 H540 M0 916 H540"/>
+    <path d="M270 760 L40 960 M270 760 L150 960 M270 760 L270 960 M270 760 L390 960 M270 760 L500 960"/>
+  </g>
+  <ellipse cx="270" cy="800" rx="260" ry="120" fill="url(#floorGlow)"/>
+
+  <!-- vault door -->
+  <g transform="translate(270 430)">
+    <circle r="182" fill="url(#doorGlow)"/>
+    <circle r="136" fill="#0a2226" stroke="#2a5a5c" stroke-width="3"/>
+    <circle r="136" fill="none" stroke="#f0b45a" stroke-opacity="0.16" stroke-width="1"/>
+    <circle r="112" fill="none" stroke="#f0b45a" stroke-opacity="0.42" stroke-width="2"/>
+    <circle r="84" fill="none" stroke="#f0b45a" stroke-opacity="0.28" stroke-width="1.5"/>
+    <circle r="56" fill="#0d2a2e" stroke="#3c7a78" stroke-width="2"/>
+    <g fill="#f0b45a" fill-opacity="0.5">
+      <circle cx="0" cy="-122" r="4"/>
+      <circle cx="86" cy="-86" r="4"/>
+      <circle cx="122" cy="0" r="4"/>
+      <circle cx="86" cy="86" r="4"/>
+      <circle cx="0" cy="122" r="4"/>
+      <circle cx="-86" cy="86" r="4"/>
+      <circle cx="-122" cy="0" r="4"/>
+      <circle cx="-86" cy="-86" r="4"/>
+    </g>
+    <circle r="24" fill="#132f33" stroke="#f0b45a" stroke-width="3"/>
+    <g stroke="#f0b45a" stroke-width="3" stroke-linecap="round">
+      <path d="M0 -16 V16 M-16 0 H16 M-11 -11 L11 11 M11 -11 L-11 11"/>
+    </g>
+  </g>
+
+  <!-- camera and cone -->
+  <path d="M452 270 L224 640 L482 702 Z" fill="url(#cone)"/>
+  <g transform="translate(452 270) rotate(48)">
+    <rect x="-24" y="-15" width="48" height="30" rx="7" fill="#16363a" stroke="#3f7a74" stroke-width="2"/>
+    <circle cx="27" cy="0" r="10" fill="#0a1513" stroke="#3f7a74" stroke-width="2"/>
+    <circle cx="29" cy="0" r="4" fill="#f0564a" filter="url(#soft)"/>
+    <rect x="-16" y="-24" width="10" height="10" rx="2" fill="#16363a" stroke="#3f7a74"/>
+  </g>
+
+  <!-- red laser -->
+  <g>
+    <path d="M42 588 H498" stroke="#f0463c" stroke-opacity="0.14" stroke-width="12"/>
+    <path d="M42 588 H498" stroke="#f0463c" stroke-opacity="0.85" stroke-width="2.4"/>
+    <path d="M42 588 H498" stroke="#ffc9bc" stroke-opacity="0.9" stroke-width="0.9"/>
+    <circle cx="42" cy="588" r="5" fill="#f0463c"/>
+    <circle cx="498" cy="588" r="5" fill="#f0463c"/>
+    <circle cx="42" cy="588" r="10" fill="#f0463c" fill-opacity="0.18"/>
+    <circle cx="498" cy="588" r="10" fill="#f0463c" fill-opacity="0.18"/>
+  </g>
+
+  <!-- gold loot -->
+  <g>
+    <ellipse cx="382" cy="782" rx="64" ry="12" fill="#f0b45a" fill-opacity="0.10"/>
+    <rect x="344" y="748" width="58" height="22" rx="4" fill="#c98a2a" stroke="#ffe0a0" stroke-width="1.5"/>
+    <rect x="352" y="740" width="42" height="12" rx="3" fill="#e8a83e"/>
+    <circle cx="330" cy="764" r="11" fill="url(#coin)" stroke="#8a5a16" stroke-width="1.5"/>
+    <circle cx="330" cy="764" r="5" fill="none" stroke="#8a5a16" stroke-opacity="0.6"/>
+    <circle cx="412" cy="770" r="9" fill="url(#coin)" stroke="#8a5a16" stroke-width="1.5"/>
+    <circle cx="388" cy="788" r="7" fill="url(#coin)" stroke="#8a5a16" stroke-width="1.5"/>
+    <path d="M424 742 L438 756 L424 770 L410 756 Z" fill="#6fe3e0" fill-opacity="0.9" stroke="#c8fff4" stroke-width="1.2"/>
+    <path d="M424 742 L429 758 L419 758 Z" fill="#c8fff4" fill-opacity="0.7"/>
+    <circle cx="330" cy="764" r="16" fill="#f0b45a" fill-opacity="0.10"/>
+    <circle cx="424" cy="756" r="20" fill="#6fe3e0" fill-opacity="0.10"/>
+  </g>
+
+  <!-- crouched hooded thief -->
+  <g transform="translate(232 706)">
+    <ellipse cx="4" cy="74" rx="86" ry="16" fill="#000000" fill-opacity="0.45"/>
+    <g fill="#7defd0" fill-opacity="0.10">
+      <ellipse cx="-18" cy="58" rx="20" ry="8"/>
+      <ellipse cx="6" cy="66" rx="16" ry="6"/>
+    </g>
+    <!-- cloak body -->
+    <path d="M0 -100 C 40 -88, 58 -54, 56 -18 C 76 6, 78 42, 64 66 C 40 54, 24 62, 6 70 C -14 78, -36 66, -58 70 C -76 46, -72 8, -52 -16 C -60 -54, -36 -88, 0 -100 Z" fill="url(#cloak)" stroke="#2f7c78" stroke-width="2"/>
+    <!-- hood opening -->
+    <path d="M0 -86 C 26 -76, 30 -42, 14 -20 C 6 -8, -6 -8, -14 -20 C -30 -42, -26 -76, 0 -86 Z" fill="#03100f"/>
+    <!-- face shadow -->
+    <ellipse cx="0" cy="-48" rx="12" ry="16" fill="#020a09"/>
+    <!-- eyes -->
+    <ellipse cx="-6.5" cy="-52" rx="3.2" ry="4.8" fill="#9ffff0" filter="url(#soft)"/>
+    <ellipse cx="6.5" cy="-52" rx="3.2" ry="4.8" fill="#9ffff0" filter="url(#soft)"/>
+    <!-- reaching arm -->
+    <path d="M46 10 C 68 2, 84 12, 90 26" stroke="#1d5a5c" stroke-width="15" stroke-linecap="round" fill="none"/>
+    <circle cx="92" cy="28" r="8" fill="#0d2a2b" stroke="#2f7c78" stroke-width="1.5"/>
+    <!-- lockpick -->
+    <path d="M96 30 L112 38" stroke="#f0b45a" stroke-width="2.5" stroke-linecap="round"/>
+    <!-- crouched legs -->
+    <path d="M-26 56 C -38 72, -22 84, -2 80" stroke="#123c3d" stroke-width="15" stroke-linecap="round" fill="none"/>
+    <path d="M28 54 C 42 68, 32 84, 12 84" stroke="#123c3d" stroke-width="15" stroke-linecap="round" fill="none"/>
+    <path d="M-30 82 L-2 84 M6 86 L34 82" stroke="#0a2224" stroke-width="7" stroke-linecap="round"/>
+    <!-- cloak rim light -->
+    <path d="M0 -100 C 40 -88, 58 -54, 56 -18" fill="none" stroke="#6fe3e0" stroke-opacity="0.35" stroke-width="1.5"/>
+  </g>
+
+  <!-- title -->
+  <g filter="url(#glow)">
+    <text x="270" y="126" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="66" font-weight="900" letter-spacing="5" fill="#f0b45a">VAULT</text>
+    <text x="270" y="196" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="66" font-weight="900" letter-spacing="5" fill="#7defd0">GHOST</text>
+  </g>
+  <text x="270" y="232" text-anchor="middle" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="700" letter-spacing="5" fill="#e8dcc3" fill-opacity="0.55">STEALTH HEIST</text>
+  <path d="M150 250 H390" stroke="#f0b45a" stroke-opacity="0.35" stroke-width="1"/>
+
+  <rect width="540" height="960" fill="url(#vig)"/>
+</svg>
