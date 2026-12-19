@@ -160,6 +160,17 @@ function stateFrom(value: unknown): Partial<FypState> | undefined {
     unseenPicks: num(row.unseenPicks),
     mixPicks: num(row.mixPicks),
     servedIds: stringArray(row.servedIds, MAX_SEEN_IDS),
+    servedCounts: (() => {
+      const counts: Record<string, number> = {};
+      const raw = row.servedCounts;
+      if (raw && typeof raw === "object") {
+        for (const [id, count] of Object.entries(raw as Record<string, unknown>)) {
+          const value = num(count);
+          if (value > 0) counts[id.slice(0, 200)] = value;
+        }
+      }
+      return counts;
+    })(),
     recentTemplates: stringArray(row.recentTemplates, 20),
     recentCreators: stringArray(row.recentCreators, 20),
     recentShownIds: stringArray(row.recentShownIds, 20),

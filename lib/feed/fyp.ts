@@ -171,6 +171,7 @@ export type FypState = {
   unseenPicks: number;
   mixPicks: number;
   servedIds: string[];
+  servedCounts: Record<string, number>;
   recentTemplates: string[];
   recentCreators: string[];
   recentShownIds: string[];
@@ -550,6 +551,7 @@ type ScoreContext = {
   recentCreators: string[];
   /** Oldest-served first, most-recent last. Drives seen-pool rotation. */
   servedOrder: string[];
+  servedCounts: Map<string, number>;
   pool: FypPool;
 };
 
@@ -856,7 +858,9 @@ function scoreSeen(
   const clockRecency = seenAt
     ? clamp(Math.log1p(Math.max(0, (Date.now() - seenAt) / HOUR_MS) / 2), 0, 1.2)
     : 1.2;
-  const seenRecency = orderScore + clockRecency * 0.35;
+  const timesShown = ctx.servedCounts.get(game.id) ?? 0;
+  const frequencyPenalty = 2.2 * log(1 + timesShown);
+  const seenRecency = orderScore + clockRecency * 0.35 - frequencyPenalty;
   const quality = qualityOf(game, ctx);
   const taste = tasteOf(game, ctx);
 
@@ -925,6 +929,7 @@ export class FypSelector {
   private readonly sessionSeen: Set<string>;
   private readonly served: Set<string>;
   private servedOrder: string[];
+  private readonly servedCounts: Map<string, number>;
   private readonly hiddenGames: Set<string>;
   private readonly hiddenCreators: Set<string>;
   private readonly profile: TasteProfile;
@@ -959,6 +964,12 @@ export class FypSelector {
     this.sessionSeen = new Set(options.sessionSeenIds ?? []);
     this.served = new Set(options.initialState?.servedIds ?? []);
     this.servedOrder = [...(options.initialState?.servedIds ?? [])];
+    this.servedCounts = new Map(
+      Object.entries(options.initialState?.servedCounts ?? {}).map(([id, count]) => [
+        id,
+        Math.max(0, Number(count) || 0),
+      ]),
+    );
     this.hiddenGames = new Set(options.viewer.hiddenGameIds);
     this.hiddenCreators = new Set(options.viewer.hiddenCreatorIds);
     this.step = options.initialState?.step ?? 0;
@@ -1062,6 +1073,7 @@ export class FypSelector {
       recentTemplates: this.recentTemplates,
       recentCreators: this.recentCreators,
       servedOrder: this.servedOrder,
+      servedCounts: this.servedCounts,
       pool,
     };
   }
@@ -1082,7 +1094,16 @@ export class FypSelector {
     const isCatalogMixSlot = this.catalogMixSlot(unseen.length, seen.length);
     const pool: FypPool =
       isCatalogMixSlot || unseen.length === 0 ? "seen" : "unseen";
-    const base = pool === "unseen" ? unseen : seen;
+    let base = pool === "unseen" ? unseen : seen;
+
+    // Coverage guard: once any game has been served in this selector session,
+    // finish the rest of the eligible catalog before allowing a repeat. This
+    // prevents two high-scoring titles from monopolising a small catalog.
+    if (pool === "seen" && this.served.size > 0) {
+      const notYetServed = base.filter((game) => !this.served.has(game.id));
+      if (notYetServed.length > 0) base = notYetServed;
+    }
+
     const candidates = this.pickable(base);
 
     if (candidates.length === 0) return null;
@@ -1162,6 +1183,7 @@ export class FypSelector {
     }
 
     this.served.add(chosen.id);
+    this.servedCounts.set(chosen.id, (this.servedCounts.get(chosen.id) ?? 0) + 1);
     this.servedOrder = [
       ...this.servedOrder.filter((id) => id !== chosen.id),
       chosen.id,
@@ -1241,6 +1263,7 @@ export class FypSelector {
       unseenPicks: this.unseenPicks,
       mixPicks: this.mixPicks,
       servedIds: [...this.servedOrder],
+      servedCounts: Object.fromEntries(this.servedCounts),
       recentTemplates: [...this.recentTemplates],
       recentCreators: [...this.recentCreators],
       recentShownIds: [...this.recentShownIds],
