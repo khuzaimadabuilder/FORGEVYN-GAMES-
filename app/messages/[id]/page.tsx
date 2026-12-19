@@ -15,6 +15,7 @@ import { useParams, useRouter } from "next/navigation";
 import {
   ArrowDown,
   ArrowLeft,
+  Flag,
   Loader,
   MessageCircle,
   MoreHorizontal,
@@ -25,6 +26,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
+import { SafetyReportModal, type SafetyReportTarget } from "@/components/safety-report-modal";
 import { supabase } from "@/lib/supabase/client";
 import { useChatIdentity } from "@/lib/chat/use-chat-identity";
 import {
@@ -36,6 +38,7 @@ import {
   getPublicKey,
   respondMessageRequest,
   sendMessage,
+  sendRequestMessage,
   type ChatPeer,
   type ConversationState,
   type MessageRow,
@@ -126,6 +129,7 @@ function ChatThread({
   const [peerTyping, setPeerTyping] = useState(false);
   const [peerLastRead, setPeerLastRead] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [reportTarget, setReportTarget] = useState<SafetyReportTarget | null>(null);
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const typingTimerRef = useRef<number | null>(null);
   const lastTypingSentRef = useRef(0);
@@ -323,11 +327,13 @@ function ChatThread({
 
     try {
       const payload = await encryptMessage(sharedKey, text);
-      const result = await sendMessage({
-        conversationId,
-        senderId: userId,
-        payload,
-      });
+
+      // The first message of a pending request goes through the server-side
+      // spam checks with a hash of the normalized plaintext.
+      const result =
+        conversation?.status === "pending" && conversation.requestedBy === userId
+          ? await sendRequestMessage({ conversationId, payload, text })
+          : await sendMessage({ conversationId, senderId: userId, payload });
 
       if (result.error || !result.row) {
         setError(result.error ?? "Could not send that message.");
@@ -617,7 +623,7 @@ function ChatThread({
                         : "justify-start"
                     }`}
                   >
-                    {message.sender_id === userId && (
+                    {message.sender_id === userId ? (
                       <button
                         type="button"
                         onClick={() => void handleDelete(message.id)}
@@ -625,6 +631,34 @@ function ChatThread({
                         className="mb-1 rounded-lg p-1.5 text-slate-500 opacity-0 transition-colors hover:bg-white/10 hover:text-rose-300 focus-visible:opacity-100 group-hover:opacity-100"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label="Report message"
+                        title="Report message"
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          setReportTarget({
+                            type: "message",
+                            messageId: message.id,
+                            conversationId,
+                            reportedUserId: message.sender_id,
+                            reportedText: texts[message.id] ?? "",
+                          });
+                        }}
+                        onClick={() =>
+                          setReportTarget({
+                            type: "message",
+                            messageId: message.id,
+                            conversationId,
+                            reportedUserId: message.sender_id,
+                            reportedText: texts[message.id] ?? "",
+                          })
+                        }
+                        className="mb-1 rounded-lg p-1.5 text-slate-500 opacity-100 transition-colors hover:bg-white/10 hover:text-rose-300 sm:opacity-0 sm:focus-visible:opacity-100 sm:group-hover:opacity-100"
+                      >
+                        <Flag className="h-3.5 w-3.5" />
                       </button>
                     )}
 
@@ -732,6 +766,10 @@ function ChatThread({
           <Send className="h-4 w-4" />
         </button>
       </form>
+
+      {reportTarget && (
+        <SafetyReportModal target={reportTarget} onClose={() => setReportTarget(null)} />
+      )}
     </div>
   );
 }

@@ -5,14 +5,17 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  Flag,
   Loader,
   Lock,
   MessageCircle,
+  MoreHorizontal,
   ShieldBan,
   UserRound,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
 import { ClickButton } from "@/components/click-button";
+import { SafetyReportModal, type SafetyReportTarget } from "@/components/safety-report-modal";
 import { ClickStats } from "@/components/click-stats";
 import { supabase } from "@/lib/supabase/client";
 import { createConversation } from "@/lib/chat/client";
@@ -51,6 +54,8 @@ function PublicProfileContent() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statsVersion, setStatsVersion] = useState(0);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [reportTarget, setReportTarget] = useState<SafetyReportTarget | null>(null);
 
   const username = params?.username ?? "";
 
@@ -235,6 +240,42 @@ function PublicProfileContent() {
                   <ShieldBan className="h-4 w-4" />
                   {social?.blockedByMe ? "Unblock" : "Block"}
                 </button>
+
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setMenuOpen((open) => !open)}
+                    aria-label="Profile options"
+                    aria-expanded={menuOpen}
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-300 transition-colors hover:border-white/20 hover:text-white"
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </button>
+
+                  {menuOpen && (
+                    <div className="animate-pop absolute right-0 top-11 z-30 w-48 overflow-hidden rounded-xl border border-white/10 bg-[#0b1424] shadow-xl">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          if (!user) {
+                            openAuthModal("Sign in to report a player.");
+                            return;
+                          }
+                          setReportTarget({
+                            type: "user",
+                            userId: profile.id,
+                            username: profile.username,
+                          });
+                        }}
+                        className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-xs font-medium text-slate-200 transition-colors hover:bg-rose-500/10 hover:text-rose-300"
+                      >
+                        <Flag className="h-3.5 w-3.5" />
+                        Report user
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -306,6 +347,10 @@ function PublicProfileContent() {
       )}
 
       <ProfileGames creatorId={profile.id} />
+
+      {reportTarget && (
+        <SafetyReportModal target={reportTarget} onClose={() => setReportTarget(null)} />
+      )}
     </div>
   );
 }

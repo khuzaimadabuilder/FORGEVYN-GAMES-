@@ -273,6 +273,65 @@ export async function deleteMessage(id: string): Promise<string | null> {
   return error?.message ?? null;
 }
 
+/** Normalize plaintext once so repeated request text can be detected without storing it. */
+export function normalizeMessageText(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+/** SHA-256 hex of the normalized text; only the hash ever reaches the server. */
+export async function hashMessageText(text: string): Promise<string> {
+  const normalized = normalizeMessageText(text);
+  if (!normalized) return "";
+
+  if (typeof crypto !== "undefined" && crypto.subtle) {
+    const bytes = new TextEncoder().encode(normalized);
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest))
+      .map((byte) => byte.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  // Fallback for non-secure contexts; still a stable one-way fingerprint.
+  let hash = 2166136261;
+  for (let index = 0; index < normalized.length; index += 1) {
+    hash ^= normalized.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+/** Send the single first message of a pending request through the spam-check RPC. */
+export async function sendRequestMessage(input: {
+  conversationId: string;
+  payload: EncryptedPayload;
+  text: string;
+}): Promise<{ row: MessageRow | null; error: string | null }> {
+  const textHash = await hashMessageText(input.text);
+
+  const { data, error } = await supabase.rpc("send_request_message", {
+    p_conversation_id: input.conversationId,
+    p_ciphertext: input.payload.ciphertext,
+    p_iv: input.payload.iv,
+    p_text_hash: textHash,
+  });
+
+  if (error || !data) {
+    return { row: null, error: error?.message ?? "Send failed." };
+  }
+
+  const { data: row, error: readError } = await supabase
+    .from("messages")
+    .select("id, conversation_id, sender_id, ciphertext, iv, created_at")
+    .eq("id", data as string)
+    .single();
+
+  if (readError || !row) {
+    return { row: null, error: readError?.message ?? "Send failed." };
+  }
+
+  return { row: row as MessageRow, error: null };
+}
+
 export async function sendMessage(input: {
   conversationId: string;
   senderId: string;

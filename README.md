@@ -159,10 +159,12 @@ Apply `supabase/discovery-feed.sql` **and** `supabase/feed-algorithm.sql` in the
 
 Apply `supabase/social-profile-chat.sql`, `supabase/chat-instant-keys.sql`, `supabase/privacy-blocks.sql`, `supabase/chat-auto-conversations.sql`, `supabase/social-chat-polish.sql`, `supabase/chat-requests.sql` and `supabase/chat-polish.sql` in the Supabase SQL editor to add these tables, RPCs and storage policies.
 
-Server environment required for deploy/update (never commit secrets):
+Server environment required for deploy/update and user bans (never commit secrets):
 
 ```text
 SUPABASE_SERVICE_ROLE_KEY=...   # or SUPABASE_SECRET_KEY
+RESEND_API_KEY=...              # optional: best-effort warning emails
+RESEND_FROM_EMAIL=...           # optional
 ```
 
 For Cloudflare Workers:
@@ -170,6 +172,15 @@ For Cloudflare Workers:
 ```bash
 wrangler secret put SUPABASE_SERVICE_ROLE_KEY --name forgevyn-games
 ```
+
+### Safety, rate limits and reports
+
+Run `supabase/safety-batch.sql` in the Supabase SQL editor (it is also appended to `supabase/schema.sql`). It adds server-enforced rate limits and report tables; the client UI is only a front end for these database rules.
+
+- Limits: clicks 30/10min + 200/day, messages 30/min + 500/day, message requests 5/hour + 20/day, reports 5/hour + 20/day. Accounts under 24 hours old get half the daily allowance. Old rows can be cleared with `select public.cleanup_rate_limits();`.
+- `user_reports` and `message_reports` let players report accounts or a single chat message. Moderators see them in `/moderation` under the Users and Messages tabs alongside the existing Games queue; all warn/ban/delete/status actions are server-authoritative and audited in `moderation_actions`.
+- Message reports include the decrypted text the reporter saw, because chat is end-to-end encrypted. Only the normalized SHA-256 hash of first-request text is stored server-side for spam detection.
+- Account bans call `auth.admin.updateUserById` in a server route with a long `ban_duration`; the service key never reaches the browser.
 
 Database setup is idempotent:
 

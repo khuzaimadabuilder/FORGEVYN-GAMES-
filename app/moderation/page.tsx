@@ -10,9 +10,12 @@ import {
   Inbox,
   Loader,
   Mail,
+  MessageSquare,
   RefreshCw,
   ShieldCheck,
+  Trash2,
   Undo2,
+  UserRound,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
 import { PendingMessageRequests } from "@/components/pending-message-requests";
@@ -28,7 +31,20 @@ type ModerationAction =
   | "resolved"
   | "dismissed";
 
-type ModerationProfile = { id: string; username: string };
+type SafetyReportReason =
+  | "harassment"
+  | "spam"
+  | "hate"
+  | "impersonation"
+  | "inappropriate"
+  | "other";
+
+type ModerationProfile = {
+  id: string;
+  username: string;
+  display_name?: string | null;
+  avatar_url?: string | null;
+};
 type ModerationGame = {
   id: string;
   title: string;
@@ -57,6 +73,44 @@ const REPORT_REASON_LABELS: Record<ReportReason, string> = {
   clickbait: "Fake / clickbait thumbnail",
   other: "Other",
 };
+
+const SAFETY_REASON_LABELS: Record<SafetyReportReason, string> = {
+  harassment: "Harassment",
+  spam: "Spam",
+  hate: "Hate",
+  impersonation: "Impersonation",
+  inappropriate: "Inappropriate",
+  other: "Other",
+};
+
+type UserReportRow = {
+  id: string;
+  reporter_id: string;
+  reported_user_id: string;
+  reason: SafetyReportReason;
+  details: string;
+  status: ReportStatus;
+  created_at: string;
+  reporter: ModerationProfile | null;
+  reported: ModerationProfile | null;
+};
+
+type MessageReportRow = {
+  id: string;
+  reporter_id: string;
+  message_id: string;
+  conversation_id: string;
+  reported_user_id: string;
+  reported_text: string;
+  reason: SafetyReportReason;
+  details: string;
+  status: ReportStatus;
+  created_at: string;
+  reporter: ModerationProfile | null;
+  reported: ModerationProfile | null;
+};
+
+type ModerationSection = "games" | "users" | "messages";
 
 const STATUS_LABELS: Record<ReportStatus, string> = {
   open: "Open",
@@ -119,9 +173,12 @@ export default function ModerationPage() {
   const [accessError, setAccessError] = useState<string | null>(null);
 
   const [reports, setReports] = useState<ModerationReport[]>([]);
+  const [userReports, setUserReports] = useState<UserReportRow[]>([]);
+  const [messageReports, setMessageReports] = useState<MessageReportRow[]>([]);
   const [loadingReports, setLoadingReports] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<ModerationFilter>("open");
+  const [section, setSection] = useState<ModerationSection>("games");
   const [refreshToken, setRefreshToken] = useState(0);
 
   useEffect(() => {
@@ -196,6 +253,33 @@ export default function ModerationPage() {
       const rows = (data ?? []) as ModerationReport[];
       const gameIds = [...new Set(rows.map((row) => row.game_id))];
 
+      const [userResult, messageResult] = await Promise.all([
+        supabase
+          .from("user_reports")
+          .select("id, reporter_id, reported_user_id, reason, details, status, created_at")
+          .order("created_at", { ascending: false })
+          .limit(200),
+        supabase
+          .from("message_reports")
+          .select(
+            "id, reporter_id, message_id, conversation_id, reported_user_id, reported_text, reason, details, status, created_at",
+          )
+          .order("created_at", { ascending: false })
+          .limit(200),
+      ]);
+
+      if (userResult.error) {
+        setLoadError(moderationErrorMessage(userResult.error));
+        return;
+      }
+      if (messageResult.error) {
+        setLoadError(moderationErrorMessage(messageResult.error));
+        return;
+      }
+
+      const userRows = (userResult.data ?? []) as Array<Omit<UserReportRow, "reporter" | "reported">>;
+      const messageRows = (messageResult.data ?? []) as Array<Omit<MessageReportRow, "reporter" | "reported">>;
+
       let games: ModerationGame[] = [];
 
       if (gameIds.length > 0) {
@@ -220,6 +304,10 @@ export default function ModerationPage() {
           ...rows
             .map((row) => row.reporter_id)
             .filter((id): id is string => Boolean(id)),
+          ...userRows.map((row) => row.reporter_id),
+          ...userRows.map((row) => row.reported_user_id),
+          ...messageRows.map((row) => row.reporter_id),
+          ...messageRows.map((row) => row.reported_user_id),
         ]),
       ];
 
@@ -228,7 +316,7 @@ export default function ModerationPage() {
       if (profileIds.length > 0) {
         const { data: profileData, error: profileError } = await supabase
           .from("profiles")
-          .select("id, username")
+          .select("id, username, display_name, avatar_url")
           .in("id", profileIds);
 
         if (profileError) {
@@ -258,6 +346,20 @@ export default function ModerationPage() {
       });
 
       setReports(nextReports);
+      setUserReports(
+        userRows.map((row) => ({
+          ...row,
+          reporter: profileById.get(row.reporter_id) ?? null,
+          reported: profileById.get(row.reported_user_id) ?? null,
+        })),
+      );
+      setMessageReports(
+        messageRows.map((row) => ({
+          ...row,
+          reporter: profileById.get(row.reporter_id) ?? null,
+          reported: profileById.get(row.reported_user_id) ?? null,
+        })),
+      );
     } catch {
       setLoadError("Could not load moderation reports. Please try again.");
     } finally {
@@ -293,6 +395,15 @@ export default function ModerationPage() {
     return counts;
   }, [reports]);
 
+  const sectionCounts = useMemo<Record<ModerationSection, number>>(
+    () => ({
+      games: reports.length,
+      users: userReports.length,
+      messages: messageReports.length,
+    }),
+    [reports, userReports, messageReports],
+  );
+
   const visibleReports = useMemo(
     () =>
       statusFilter === "all"
@@ -300,6 +411,42 @@ export default function ModerationPage() {
         : reports.filter((report) => report.status === statusFilter),
     [reports, statusFilter],
   );
+
+  const visibleUserReports = useMemo(
+    () =>
+      statusFilter === "all"
+        ? userReports
+        : userReports.filter((report) => report.status === statusFilter),
+    [userReports, statusFilter],
+  );
+
+  const visibleMessageReports = useMemo(
+    () =>
+      statusFilter === "all"
+        ? messageReports
+        : messageReports.filter((report) => report.status === statusFilter),
+    [messageReports, statusFilter],
+  );
+
+  const currentStatusCounts = useMemo(() => {
+    const source =
+      section === "games"
+        ? reports
+        : section === "users"
+          ? userReports
+          : messageReports;
+
+    const counts: Record<ModerationFilter, number> = {
+      all: source.length,
+      open: 0,
+      reviewing: 0,
+      resolved: 0,
+      dismissed: 0,
+    };
+
+    for (const row of source) counts[row.status] += 1;
+    return counts;
+  }, [section, reports, userReports, messageReports]);
 
   const bannedGameCount = useMemo(() => {
     const ids = new Set<string>();
@@ -313,10 +460,12 @@ export default function ModerationPage() {
   }, [reports]);
 
   const stats: Array<{ label: string; value: number; icon: ReactNode }> = [
-    { label: "Open reports", value: statusCounts.open, icon: <Inbox className="h-4 w-4" /> },
+    { label: "Open", value: statusCounts.open, icon: <Inbox className="h-4 w-4" /> },
     { label: "Reviewing", value: statusCounts.reviewing, icon: <Clock3 className="h-4 w-4" /> },
     { label: "Resolved", value: statusCounts.resolved, icon: <CheckCircle2 className="h-4 w-4" /> },
     { label: "Banned games", value: bannedGameCount, icon: <Ban className="h-4 w-4" /> },
+    { label: "User reports", value: sectionCounts.users, icon: <UserRound className="h-4 w-4" /> },
+    { label: "Message reports", value: sectionCounts.messages, icon: <MessageSquare className="h-4 w-4" /> },
   ];
 
   return (
@@ -425,7 +574,7 @@ export default function ModerationPage() {
           </div>
         ) : (
           <>
-            <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               {stats.map((stat) => (
                 <div
                   key={stat.label}
@@ -444,7 +593,35 @@ export default function ModerationPage() {
 
             <PendingMessageRequests userId={user?.id ?? ""} />
 
-            <div className="mt-6 flex flex-wrap gap-2">
+            <div className="mt-6 flex flex-wrap gap-2 border-b border-white/[0.06] pb-3">
+              {(
+                [
+                  { id: "games", label: "Games", count: sectionCounts.games, icon: <Ban className="h-3.5 w-3.5" /> },
+                  { id: "users", label: "Users", count: sectionCounts.users, icon: <UserRound className="h-3.5 w-3.5" /> },
+                  { id: "messages", label: "Messages", count: sectionCounts.messages, icon: <MessageSquare className="h-3.5 w-3.5" /> },
+                ] as Array<{ id: ModerationSection; label: string; count: number; icon: ReactNode }>
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSection(item.id)}
+                  aria-pressed={section === item.id}
+                  className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
+                    section === item.id
+                      ? "border-accent/50 bg-accent/10 text-accent"
+                      : "border-white/[0.08] bg-white/[0.03] text-slate-300 hover:border-white/20 hover:text-white"
+                  }`}
+                >
+                  {item.icon}
+                  {item.label}
+                  <span className="rounded-full bg-black/25 px-1.5 py-0.5 text-[10px]">
+                    {item.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-2">
               {MODERATION_FILTERS.map((filter) => (
                 <button
                   key={filter}
@@ -458,7 +635,7 @@ export default function ModerationPage() {
                 >
                   {filter === "all" ? "All" : STATUS_LABELS[filter]}
                   <span className="rounded-full bg-black/20 px-2 py-0.5 text-[11px] font-semibold text-slate-200">
-                    {statusCounts[filter]}
+                    {currentStatusCounts[filter]}
                   </span>
                 </button>
               ))}
@@ -476,37 +653,412 @@ export default function ModerationPage() {
                   Retry
                 </button>
               </div>
-            ) : loadingReports && reports.length === 0 ? (
+            ) : loadingReports &&
+              (section === "games"
+                ? reports.length === 0
+                : section === "users"
+                  ? userReports.length === 0
+                  : messageReports.length === 0) ? (
               <div className="mt-12 flex flex-1 items-center justify-center py-24">
                 <Loader className="h-6 w-6 animate-spin text-accent" />
               </div>
-            ) : visibleReports.length === 0 ? (
-              <div className="mt-12 flex flex-1 items-center justify-center">
-                <div className="max-w-md rounded-3xl border border-white/10 bg-white/[0.03] p-8 text-center">
-                  <Inbox className="mx-auto h-10 w-10 text-slate-500" />
-                  <h2 className="mt-4 text-lg font-semibold text-white">
-                    No reports here
-                  </h2>
-                  <p className="mt-2 text-sm text-slate-400">
-                    There are no reports with this status right now.
-                  </p>
-                </div>
-              </div>
+            ) : section === "games" && visibleReports.length === 0 ? (
+              <EmptyModerationSection />
+            ) : section === "users" && visibleUserReports.length === 0 ? (
+              <EmptyModerationSection />
+            ) : section === "messages" && visibleMessageReports.length === 0 ? (
+              <EmptyModerationSection />
             ) : (
               <div className="mt-6 flex flex-col gap-4">
-                {visibleReports.map((report) => (
-                  <ModerationReportCard
-                    key={report.id}
-                    report={report}
-                    onChanged={refresh}
-                  />
-                ))}
+                {section === "games" &&
+                  visibleReports.map((report) => (
+                    <ModerationReportCard
+                      key={report.id}
+                      report={report}
+                      onChanged={refresh}
+                    />
+                  ))}
+
+                {section === "users" &&
+                  visibleUserReports.map((report) => (
+                    <UserReportCard
+                      key={report.id}
+                      report={report}
+                      onChanged={refresh}
+                    />
+                  ))}
+
+                {section === "messages" &&
+                  visibleMessageReports.map((report) => (
+                    <MessageReportCard
+                      key={report.id}
+                      report={report}
+                      onChanged={refresh}
+                    />
+                  ))}
               </div>
             )}
           </>
         )}
       </div>
     </div>
+  );
+}
+
+function EmptyModerationSection() {
+  return (
+    <div className="mt-12 flex flex-1 items-center justify-center">
+      <div className="max-w-md rounded-3xl border border-white/10 bg-white/[0.03] p-8 text-center">
+        <Inbox className="mx-auto h-10 w-10 text-slate-500" />
+        <h2 className="mt-4 text-lg font-semibold text-white">No reports here</h2>
+        <p className="mt-2 text-sm text-slate-400">
+          There are no reports with this status right now.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+async function postSafetyAction(body: Record<string, unknown>): Promise<{
+  error?: string;
+  warning?: string | null;
+}> {
+  const { data } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+
+  if (!token) return { error: "Sign in again to moderate." };
+
+  try {
+    const response = await fetch("/api/moderation/user", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(body),
+    });
+
+    const payload = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      warning?: string | null;
+    };
+
+    if (!response.ok) {
+      return { error: payload.error ?? "That action could not be completed." };
+    }
+
+    return { warning: payload.warning ?? null };
+  } catch {
+    return { error: "That action could not be completed. Please try again." };
+  }
+}
+
+function SafetyReportCard({
+  reportType,
+  reportId,
+  targetUserId,
+  targetLabel,
+  avatarUrl,
+  reporterLabel,
+  reason,
+  details,
+  status,
+  createdAt,
+  reportedText,
+  messageId,
+  onChanged,
+}: {
+  reportType: "user" | "message";
+  reportId: string;
+  targetUserId: string;
+  targetLabel: string;
+  avatarUrl?: string | null;
+  reporterLabel: string;
+  reason: SafetyReportReason;
+  details: string;
+  status: ReportStatus;
+  createdAt: string;
+  reportedText?: string;
+  messageId?: string;
+  onChanged: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [form, setForm] = useState<"warn" | "ban" | null>(null);
+  const [banReason, setBanReason] = useState("");
+  const [warnMessage, setWarnMessage] = useState("");
+
+  async function act(
+    action: "dismiss" | "resolve" | "reviewing" | "warn" | "ban" | "delete_message",
+    extra: Record<string, unknown> = {},
+  ) {
+    if (busy) return;
+    if (action === "ban" && !window.confirm(`Ban ${targetLabel} from ForgeVyn?`)) return;
+
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+
+    const result = await postSafetyAction({
+      reportType,
+      reportId,
+      action,
+      targetUserId,
+      ...extra,
+    });
+
+    if (result.error) {
+      setError(result.error);
+    } else {
+      setForm(null);
+      setNotice(result.warning ?? "Action saved and the report was updated.");
+      onChanged();
+    }
+
+    setBusy(false);
+  }
+
+  return (
+    <article className="rounded-2xl border border-white/[0.08] bg-white/[0.03] p-4 sm:p-5">
+      <div className="flex items-start gap-3">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-white/5 text-sm font-semibold text-slate-300">
+          {avatarUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={avatarUrl} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <UserRound className="h-5 w-5" />
+          )}
+        </span>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-semibold text-white">{targetLabel}</h3>
+            <span className="rounded-full border border-rose-400/30 bg-rose-500/10 px-2 py-0.5 text-[10px] font-semibold text-rose-200">
+              {SAFETY_REASON_LABELS[reason]}
+            </span>
+            <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${STATUS_STYLES[status]}`}>
+              {STATUS_LABELS[status]}
+            </span>
+          </div>
+          <p className="mt-1 text-[11px] text-slate-500">
+            Reported by {reporterLabel} · {formatDate(createdAt)}
+          </p>
+        </div>
+      </div>
+
+      {reportedText && (
+        <div className="mt-4 rounded-xl border border-white/[0.08] bg-black/20 p-3">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            Message text the reporter saw
+          </p>
+          <p className="mt-1.5 whitespace-pre-wrap break-words text-xs leading-5 text-slate-200">
+            {reportedText}
+          </p>
+          {messageId && (
+            <p className="mt-2 truncate font-mono text-[10px] text-slate-600">
+              message {messageId}
+            </p>
+          )}
+        </div>
+      )}
+
+      {details && (
+        <p className="mt-3 whitespace-pre-wrap text-xs leading-5 text-slate-300">
+          {details}
+        </p>
+      )}
+
+      {error && (
+        <p className="mt-3 flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-200">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p className="mt-3 flex items-start gap-2 rounded-lg border border-accent/30 bg-accent/10 p-2.5 text-xs text-accent">
+          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          {notice}
+        </p>
+      )}
+
+      {form === "ban" && (
+        <div className="mt-4">
+          <label className="block text-xs font-medium text-slate-400">
+            Ban reason
+            <textarea
+              value={banReason}
+              onChange={(event) => setBanReason(event.target.value.slice(0, 1000))}
+              maxLength={1000}
+              rows={2}
+              className="mt-1.5 w-full resize-none rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-sm text-white focus:border-rose-400/50 focus:outline-none"
+            />
+          </label>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              onClick={() => setForm(null)}
+              className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void act("ban", { reason: banReason.trim() })}
+              className="rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+            >
+              Confirm ban
+            </button>
+          </div>
+        </div>
+      )}
+
+      {form === "warn" && (
+        <div className="mt-4">
+          <label className="block text-xs font-medium text-slate-400">
+            Warning message
+            <textarea
+              value={warnMessage}
+              onChange={(event) => setWarnMessage(event.target.value.slice(0, 4000))}
+              maxLength={4000}
+              rows={3}
+              className="mt-1.5 w-full resize-none rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-sm text-white focus:border-accent/50 focus:outline-none"
+            />
+          </label>
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              onClick={() => setForm(null)}
+              className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-300"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy || !warnMessage.trim()}
+              onClick={() => void act("warn", { message: warnMessage.trim() })}
+              className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-[#04120a] disabled:opacity-50"
+            >
+              Send warning
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void act("dismiss")}
+          className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:text-white disabled:opacity-50"
+        >
+          Dismiss
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void act("resolve")}
+          className="rounded-lg border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs font-medium text-accent disabled:opacity-50"
+        >
+          Resolve
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void act("reviewing")}
+          className="rounded-lg border border-sky-400/30 bg-sky-400/10 px-3 py-1.5 text-xs font-medium text-sky-200 disabled:opacity-50"
+        >
+          Reviewing
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setForm("warn")}
+          className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:text-accent disabled:opacity-50"
+        >
+          Warn {reportType === "message" ? "sender" : "user"}
+        </button>
+        {reportType === "message" && messageId && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void act("delete_message", { messageId })}
+            className="flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 text-xs font-medium text-amber-200 disabled:opacity-50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Delete message
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => setForm("ban")}
+          className="flex items-center gap-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-200 disabled:opacity-50"
+        >
+          <Ban className="h-3.5 w-3.5" />
+          Ban user
+        </button>
+      </div>
+    </article>
+  );
+}
+
+function UserReportCard({
+  report,
+  onChanged,
+}: {
+  report: UserReportRow;
+  onChanged: () => void;
+}) {
+  return (
+    <SafetyReportCard
+      reportType="user"
+      reportId={report.id}
+      targetUserId={report.reported_user_id}
+      targetLabel={
+        report.reported?.display_name
+          ? `${report.reported.display_name} (@${report.reported.username})`
+          : `@${report.reported?.username ?? "player"}`
+      }
+      avatarUrl={report.reported?.avatar_url}
+      reporterLabel={`@${report.reporter?.username ?? "player"}`}
+      reason={report.reason}
+      details={report.details}
+      status={report.status}
+      createdAt={report.created_at}
+      onChanged={onChanged}
+    />
+  );
+}
+
+function MessageReportCard({
+  report,
+  onChanged,
+}: {
+  report: MessageReportRow;
+  onChanged: () => void;
+}) {
+  return (
+    <SafetyReportCard
+      reportType="message"
+      reportId={report.id}
+      targetUserId={report.reported_user_id}
+      targetLabel={
+        report.reported?.display_name
+          ? `${report.reported.display_name} (@${report.reported.username})`
+          : `@${report.reported?.username ?? "player"}`
+      }
+      avatarUrl={report.reported?.avatar_url}
+      reporterLabel={`@${report.reporter?.username ?? "player"}`}
+      reason={report.reason}
+      details={report.details}
+      status={report.status}
+      createdAt={report.created_at}
+      reportedText={report.reported_text}
+      messageId={report.message_id}
+      onChanged={onChanged}
+    />
   );
 }
 
