@@ -16,6 +16,7 @@ import {
   Lock,
   MessageCircle,
   Monitor,
+  Search,
   ShieldBan,
   ShieldCheck,
   Smartphone,
@@ -123,10 +124,75 @@ function describeMfaError(message: string | undefined): string {
   return "Two-factor verification failed. Try again.";
 }
 
+const SETTINGS_SECTIONS = [
+  {
+    id: "account",
+    label: "Account",
+    keywords: ["account", "profile", "email", "sign out", "messages", "username"],
+  },
+  {
+    id: "privacy",
+    label: "Privacy",
+    keywords: ["privacy", "private", "public", "account privacy"],
+  },
+  {
+    id: "messaging",
+    label: "Messaging",
+    keywords: [
+      "messaging",
+      "message requests",
+      "read receipts",
+      "seen",
+      "chat",
+      "dm",
+      "direct messages",
+    ],
+  },
+  {
+    id: "security",
+    label: "Security",
+    keywords: [
+      "security",
+      "two-factor",
+      "2fa",
+      "mfa",
+      "authenticator",
+      "totp",
+      "password",
+      "sessions",
+      "devices",
+      "sign out everywhere",
+      "delete account",
+      "login",
+    ],
+  },
+  {
+    id: "blocked",
+    label: "Blocked users",
+    keywords: ["blocked", "block", "unblock", "users"],
+  },
+  {
+    id: "help",
+    label: "Help & legal",
+    keywords: [
+      "help",
+      "legal",
+      "support",
+      "terms",
+      "privacy policy",
+      "content policy",
+      "rules",
+    ],
+  },
+] as const;
+
+type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]["id"];
+
 export default function SettingsPage() {
   const { user, loading, openAuthModal, signOut } = useAuth();
   const { showToast } = useToast();
   const router = useRouter();
+  const [query, setQuery] = useState("");
 
   const [profile, setProfile] = useState<ProfileRow | null>(null);
   const [blocked, setBlocked] = useState<BlockedProfile[]>([]);
@@ -267,6 +333,18 @@ export default function SettingsPage() {
   }
 
   const isPrivate = profile?.is_private ?? false;
+  const searchTerm = query.trim().toLowerCase();
+  const matches = (id: SettingsSectionId) => {
+    if (!searchTerm) return true;
+    const section = SETTINGS_SECTIONS.find((item) => item.id === id);
+    if (!section) return true;
+    return [section.label, ...section.keywords].some((keyword) =>
+      keyword.toLowerCase().includes(searchTerm),
+    );
+  };
+  const anySectionVisible = SETTINGS_SECTIONS.some((section) =>
+    matches(section.id),
+  );
   const blockedTerm = blockedFilter.trim().toLowerCase();
   const filteredBlocked = blockedTerm
     ? blocked.filter(
@@ -600,15 +678,59 @@ export default function SettingsPage() {
         Settings
       </h1>
       <p className="mt-1 text-sm text-slate-400">
-        Your account, privacy and blocked users.
+        Your account, privacy, messaging and security.
       </p>
+
+      <div className="relative mt-5">
+        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search settings"
+          aria-label="Search settings"
+          className="h-11 w-full rounded-xl border border-white/[0.08] bg-white/[0.04] pl-10 pr-4 text-sm text-white placeholder:text-slate-500 focus:border-accent/50 focus:outline-none focus:ring-2 focus:ring-accent/30"
+        />
+      </div>
+
+      <nav
+        aria-label="Settings sections"
+        className="mt-3 flex flex-wrap gap-2"
+      >
+        {SETTINGS_SECTIONS.map((section) => (
+          <a
+            key={section.id}
+            href={`#${section.id}`}
+            className="rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-accent/40 hover:text-accent"
+          >
+            {section.label}
+          </a>
+        ))}
+      </nav>
+
+      {!anySectionVisible && (
+        <div className="mt-6 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-8 text-center">
+          <Search className="mx-auto h-8 w-8 text-slate-600" />
+          <p className="mt-3 text-sm font-medium text-white">
+            No settings match “{query.trim()}”
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            Try “security”, “messages”, “block” or “help”.
+          </p>
+        </div>
+      )}
 
       {error && (
         <p className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
           {error}
         </p>
       )}
-      <section className="mt-5 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+      <section
+        id="account"
+        data-settings-section="account"
+        hidden={!matches("account")}
+        className="mt-5 scroll-mt-24 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5"
+      >
         <h2 className="text-sm font-semibold text-white">Account</h2>
         <p className="mt-1 text-xs text-slate-500">
           Signed in as {user.email ?? "your ForgeVyn account"}.
@@ -643,7 +765,12 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+      <section
+        id="privacy"
+        data-settings-section="privacy"
+        hidden={!matches("privacy")}
+        className="mt-4 scroll-mt-24 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5"
+      >
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -693,7 +820,12 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+      <section
+        id="messaging"
+        data-settings-section="messaging"
+        hidden={!matches("messaging")}
+        className="mt-4 scroll-mt-24 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5"
+      >
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -727,7 +859,11 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+      <section
+        data-settings-section="messaging"
+        hidden={!matches("messaging")}
+        className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5"
+      >
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -764,7 +900,12 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+      <section
+        id="sessions"
+        data-settings-section="security"
+        hidden={!matches("security")}
+        className="mt-4 scroll-mt-24 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5"
+      >
         <div className="flex items-start justify-between gap-4">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -846,7 +987,12 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+      <section
+        id="blocked"
+        data-settings-section="blocked"
+        hidden={!matches("blocked")}
+        className="mt-4 scroll-mt-24 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5"
+      >
         <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
           <ShieldBan className="h-4 w-4 text-rose-300" />
           Blocked users
@@ -903,7 +1049,12 @@ export default function SettingsPage() {
         )}
       </section>
 
-      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+      <section
+        id="help"
+        data-settings-section="help"
+        hidden={!matches("help")}
+        className="mt-4 scroll-mt-24 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5"
+      >
         <h2 className="text-sm font-semibold text-white">Help & legal</h2>
         <p className="mt-1 text-xs text-slate-500">
           Support, community rules and policies.
@@ -929,6 +1080,8 @@ export default function SettingsPage() {
 
       <section
         id="security"
+        data-settings-section="security"
+        hidden={!matches("security")}
         className="mt-4 scroll-mt-24 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5"
       >
         <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
@@ -1103,7 +1256,11 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      <section className="mt-4 rounded-2xl border border-rose-500/20 bg-rose-500/[0.04] p-5">
+      <section
+        data-settings-section="security"
+        hidden={!matches("security")}
+        className="mt-4 rounded-2xl border border-rose-500/20 bg-rose-500/[0.04] p-5"
+      >
         <h2 className="text-sm font-semibold text-white">Security</h2>
         <p className="mt-1 text-xs text-slate-500">
           Sign out everywhere, or permanently delete your account and content.

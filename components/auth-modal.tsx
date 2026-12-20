@@ -432,7 +432,9 @@ export function AuthForm({
     });
 
     if (signUpError) {
-      setError(signUpError.message);
+      // Generic on purpose: the message must never reveal whether an email
+      // already has an account.
+      setError("We couldn't create your account. Check your details and try again.");
       resetCaptcha();
       setBusy(false);
       return;
