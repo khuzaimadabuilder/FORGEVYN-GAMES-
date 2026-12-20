@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm-dialog";
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -125,7 +126,7 @@ function PublicProfileContent() {
 
     if (
       !social?.blockedByMe &&
-      !window.confirm(
+      !await confirmDialog(
         `Block @${profile.username}? They won't be able to click or message you.`,
       )
     ) {

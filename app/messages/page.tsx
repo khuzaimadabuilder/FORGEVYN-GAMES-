@@ -14,6 +14,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
+import { useConfirm } from "@/components/confirm-dialog";
 import { useToast } from "@/components/toast";
 import { supabase } from "@/lib/supabase/client";
 import {
@@ -141,6 +142,7 @@ export default function MessagesPage() {
 
 function Inbox({ userId }: { userId: string }) {
   const { showToast } = useToast();
+  const confirm = useConfirm();
   const [rows, setRows] = useState<InboxRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -223,7 +225,12 @@ function Inbox({ userId }: { userId: string }) {
   async function answerRequest(row: InboxRow, accept: boolean) {
     if (
       !accept &&
-      !window.confirm(`Decline @${row.username}'s message request?`)
+      !(await confirm({
+        title: "Decline request?",
+        message: `Decline @${row.username}'s message request? The chat will be removed.`,
+        confirmLabel: "Decline",
+        tone: "danger",
+      }))
     ) {
       return;
     }
@@ -265,7 +272,14 @@ function Inbox({ userId }: { userId: string }) {
 
   async function removeChat(row: InboxRow) {
     setMenuId(null);
-    if (!window.confirm(`Delete this chat for you? @${row.username} keeps theirs.`)) {
+    if (
+      !(await confirm({
+        title: "Delete chat?",
+        message: `Delete this chat for you? @${row.username} keeps theirs.`,
+        confirmLabel: "Delete",
+        tone: "danger",
+      }))
+    ) {
       return;
     }
 

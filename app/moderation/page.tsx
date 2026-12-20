@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm-dialog";
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
@@ -794,7 +795,7 @@ function SafetyReportCard({
     extra: Record<string, unknown> = {},
   ) {
     if (busy) return;
-    if (action === "ban" && !window.confirm(`Ban ${targetLabel} from ForgeVyn?`)) return;
+    if (action === "ban" && !await confirmDialog(`Ban ${targetLabel} from ForgeVyn?`)) return;
 
     setBusy(true);
     setError(null);

@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm-dialog";
 
 import { useCallback, useEffect, useState, type ChangeEvent } from "react";
 import {
@@ -364,7 +365,7 @@ function LibraryGameCard({
     if (busy || locked || !pending) return;
 
     if (
-      !window.confirm(
+      !await confirmDialog(
         `Publish pending update v${pending.version} for "${game.title}"? Players will get the new build immediately.`,
       )
     ) {
@@ -417,7 +418,7 @@ function LibraryGameCard({
     if (busy || locked || !pending) return;
 
     if (
-      !window.confirm(
+      !await confirmDialog(
         `Apply the pending update to "${game.title}"? It stays a draft until you publish it.`,
       )
     ) {
@@ -443,7 +444,7 @@ function LibraryGameCard({
     if (busy || locked || !pending) return;
 
     if (
-      !window.confirm(
+      !await confirmDialog(
         `Discard the pending update for "${game.title}"? The live game stays exactly as it is.`,
       )
     ) {
@@ -629,7 +630,7 @@ function LibraryGameCard({
     if (busy || locked) return;
     if (
       !next &&
-      !window.confirm(`Unpublish "${game.title}"? It will leave the feed.`)
+      !await confirmDialog(`Unpublish "${game.title}"? It will leave the feed.`)
     ) {
       return;
     }
@@ -647,7 +648,7 @@ function LibraryGameCard({
 
   async function removeGame() {
     if (busy || locked) return;
-    if (!window.confirm(`Delete "${game.title}"? This cannot be undone.`)) return;
+    if (!await confirmDialog(`Delete "${game.title}"? This cannot be undone.`)) return;
 
     setBusy(true);
     const { error } = await supabase.rpc("library_delete_game", {

@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm-dialog";
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -152,7 +153,7 @@ export default function SettingsPage() {
 
     const target = blocked.find((item) => item.id === id);
     if (
-      !window.confirm(
+      !await confirmDialog(
         `Unblock @${target?.username ?? "this player"}? They will be able to click and message you again.`,
       )
     ) {
@@ -173,7 +174,7 @@ export default function SettingsPage() {
   }
 
   async function signOutEverywhere() {
-    if (!window.confirm("Sign out of ForgeVyn on every device?")) return;
+    if (!await confirmDialog("Sign out of ForgeVyn on every device?")) return;
 
     setDangerBusy("signout");
     await supabase.auth.signOut({ scope: "global" });
@@ -183,14 +184,14 @@ export default function SettingsPage() {
 
   async function deleteAccount() {
     if (
-      !window.confirm(
+      !await confirmDialog(
         "Delete your ForgeVyn account? Your profile, games, saves and messages will be removed.",
       )
     ) {
       return;
     }
 
-    if (!window.confirm("This cannot be undone. Delete permanently?")) return;
+    if (!await confirmDialog("This cannot be undone. Delete permanently?")) return;
 
     setDangerBusy("delete");
     setError(null);

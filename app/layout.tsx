@@ -4,6 +4,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { AuthProvider } from "@/components/auth-modal";
 import { AppSidebar } from "@/components/app-sidebar";
 import { OfflineBanner } from "@/components/offline-banner";
+import { ConfirmProvider } from "@/components/confirm-dialog";
 import { ToastProvider } from "@/components/toast";
 import "./globals.css";
 
@@ -137,6 +138,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="bg-background text-slate-100 selection:bg-accent/30 selection:text-white">
         <AuthProvider>
+          <ConfirmProvider>
           <ToastProvider>
           <a
             href="#main-content"
@@ -159,6 +161,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             </main>
           </div>
           </ToastProvider>
+          </ConfirmProvider>
         </AuthProvider>
       </body>
     </html>

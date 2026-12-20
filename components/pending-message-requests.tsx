@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm-dialog";
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
@@ -68,7 +69,7 @@ export function PendingMessageRequests({ userId }: { userId: string }) {
   async function answer(conversationId: string, accept: boolean) {
     if (
       !accept &&
-      !window.confirm("Decline this message request? The chat will be removed.")
+      !await confirmDialog("Decline this message request? The chat will be removed.")
     ) {
       return;
     }

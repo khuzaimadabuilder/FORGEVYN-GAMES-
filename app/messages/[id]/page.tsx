@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/confirm-dialog";
 
 import {
   Fragment,
@@ -439,7 +440,7 @@ function ChatThread({
     if (!peer) return;
 
     if (
-      !window.confirm(
+      !await confirmDialog(
         `Block @${peer.username}? They won't be able to message you again.`,
       )
     ) {
@@ -496,7 +497,7 @@ function ChatThread({
 
   async function deleteConversation() {
     setMenuOpen(false);
-    if (!window.confirm("Delete this chat for you? The other person keeps theirs.")) {
+    if (!await confirmDialog("Delete this chat for you? The other person keeps theirs.")) {
       return;
     }
     const error = await deleteConversationForMe(conversationId);
@@ -593,7 +594,7 @@ function ChatThread({
 
   async function takeBack(message: MessageRow) {
     setOpenMessageMenu(null);
-    if (!window.confirm("Take this message back for everyone?")) return;
+    if (!await confirmDialog("Take this message back for everyone?")) return;
 
     const error = await deleteMessage(message.id);
     if (error) {
