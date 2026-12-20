@@ -313,14 +313,26 @@ export async function POST(request: Request) {
 
   let emailSent = false;
   let targetEmail: string | null = null;
+  let emailOptedOut = false;
 
   if (resendKey && fromEmail) {
-    const { data: emailData } = await supabase.rpc(
-      "get_moderator_target_email",
-      { target_user_id: game.creator_id },
-    );
+    // Respect the recipient's email preference before touching Resend.
+    const { data: recipient } = await supabase
+      .from("profiles")
+      .select("email_ban_notices")
+      .eq("id", game.creator_id)
+      .maybeSingle();
 
-    if (typeof emailData === "string") targetEmail = emailData;
+    emailOptedOut = recipient?.email_ban_notices === false;
+
+    if (!emailOptedOut) {
+      const { data: emailData } = await supabase.rpc(
+        "get_moderator_target_email",
+        { target_user_id: game.creator_id },
+      );
+
+      if (typeof emailData === "string") targetEmail = emailData;
+    }
   }
 
   let emailWarning: string | null = null;
@@ -331,7 +343,9 @@ export async function POST(request: Request) {
       "Game banned, but the in-app notification could not be saved.";
   }
 
-  if (!resendKey || !fromEmail || !targetEmail) {
+  if (emailOptedOut) {
+    // The developer turned ban emails off in Settings → Messaging.
+  } else if (!resendKey || !fromEmail || !targetEmail) {
     if (!emailWarning) {
       emailWarning = "Game banned and notified in-app. Email is not configured.";
     }

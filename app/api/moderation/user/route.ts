@@ -238,12 +238,26 @@ export async function POST(request: Request) {
       notificationSent = true;
     }
 
-    const { data: emailRow } = await supabase.rpc("get_moderator_target_email", {
-      target_user_id: targetUserId,
-    });
-    if (typeof emailRow === "string" && emailRow) {
-      emailSent = await sendEmail(emailRow, title, bodyText);
-      if (!emailSent) warnings.push("The email could not be sent.");
+    // Respect the recipient's email preference before touching Resend.
+    const { data: targetPrefs } = await supabase
+      .from("profiles")
+      .select("email_moderation_notices, email_ban_notices")
+      .eq("id", targetUserId)
+      .maybeSingle();
+
+    const wantsEmail =
+      action === "ban"
+        ? targetPrefs?.email_ban_notices !== false
+        : targetPrefs?.email_moderation_notices !== false;
+
+    if (wantsEmail) {
+      const { data: emailRow } = await supabase.rpc("get_moderator_target_email", {
+        target_user_id: targetUserId,
+      });
+      if (typeof emailRow === "string" && emailRow) {
+        emailSent = await sendEmail(emailRow, title, bodyText);
+        if (!emailSent) warnings.push("The email could not be sent.");
+      }
     }
   }
 

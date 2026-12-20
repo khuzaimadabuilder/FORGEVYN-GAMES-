@@ -14,6 +14,11 @@ import { Gamepad2, Loader, Search, UserRound } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "@/components/auth-modal";
 import { loadFeed } from "@/lib/feed/client";
+import {
+  GAME_CATEGORIES,
+  GAME_CATEGORY_LABELS,
+  isGameCategory,
+} from "@/lib/games/categories";
 
 type Tab = "all" | "accounts" | "games";
 
@@ -36,6 +41,7 @@ type GameResult = {
   hashtags: string[];
   likes_count: number;
   created_at: string;
+  category: string | null;
 };
 
 const TABS: Array<{ value: Tab; label: string }> = [
@@ -63,6 +69,7 @@ function SearchContent() {
   const { user } = useAuth();
   const [query, setQuery] = useState(params.get("q") ?? "");
   const [tab, setTab] = useState<Tab>("all");
+  const [category, setCategory] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<AccountResult[]>([]);
   const [rankedGames, setRankedGames] = useState<GameResult[]>([]);
   const [accountsLoading, setAccountsLoading] = useState(true);
@@ -153,6 +160,7 @@ function SearchContent() {
             hashtags: game.hashtags,
             likes_count: game.likes_count,
             created_at: game.created_at,
+            category: game.category ?? null,
           })),
         );
       } catch {
@@ -219,16 +227,33 @@ function SearchContent() {
 
   const games = useMemo(() => {
     const term = query.trim().replace(/^#/, "").toLowerCase();
-    if (!term) return rankedGames;
 
-    return rankedGames.filter(
-      (game) =>
+    return rankedGames.filter((game) => {
+      if (category !== null && game.category !== category) return false;
+      if (!term) return true;
+
+      return (
         game.title.toLowerCase().includes(term) ||
         game.hashtags.some((tag) =>
           tag.replace(/^#/, "").toLowerCase().includes(term),
-        ),
-    );
-  }, [rankedGames, query]);
+        )
+      );
+    });
+  }, [rankedGames, query, category]);
+
+  const availableCategories = useMemo(() => {
+    const present = new Set<string>();
+    for (const game of rankedGames) {
+      if (game.category) present.add(game.category);
+    }
+
+    const known = GAME_CATEGORIES.filter((value) => present.has(value));
+    const unknown = [...present]
+      .filter((value) => !isGameCategory(value))
+      .sort((a, b) => a.localeCompare(b));
+
+    return [...known, ...unknown];
+  }, [rankedGames]);
 
   const showAccounts = tab === "all" || tab === "accounts";
   const showGames = tab === "all" || tab === "games";
@@ -388,6 +413,29 @@ function SearchContent() {
             <h2 className="mb-3 text-sm font-semibold uppercase tracking-[0.14em] text-slate-500">
               Browser games
             </h2>
+            {!gamesLoading && availableCategories.length > 0 && (
+              <div className="mb-3 flex gap-2 overflow-x-auto pb-1">
+                <button
+                  type="button"
+                  onClick={() => setCategory(null)}
+                  aria-pressed={category === null}
+                  className={chipClass(category === null)}
+                >
+                  All
+                </button>
+                {availableCategories.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setCategory(value)}
+                    aria-pressed={category === value}
+                    className={chipClass(category === value)}
+                  >
+                    {categoryLabel(value)}
+                  </button>
+                ))}
+              </div>
+            )}
             {gamesLoading ? (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                 {Array.from({ length: 4 }, (_, index) => (
@@ -404,7 +452,11 @@ function SearchContent() {
                 ))}
               </div>
             ) : games.length === 0 ? (
-              <p className="text-sm text-slate-500">No games found.</p>
+              <p className="text-sm text-slate-500">
+                {category
+                  ? "No games in this category yet."
+                  : "No games found."}
+              </p>
             ) : (
               <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                 {games.map((game) => (
@@ -475,4 +527,18 @@ function Highlight({ text, term }: { text: string; term: string }) {
 
   if (cursor < text.length) parts.push(text.slice(cursor));
   return <>{parts}</>;
+}
+
+function categoryLabel(value: string): string {
+  return isGameCategory(value)
+    ? GAME_CATEGORY_LABELS[value]
+    : value.charAt(0).toUpperCase() + value.slice(1);
+}
+
+function chipClass(active: boolean): string {
+  return `shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+    active
+      ? "border-accent/50 bg-accent/10 text-accent"
+      : "border-white/[0.08] bg-white/[0.04] text-slate-300 hover:text-white"
+  }`;
 }

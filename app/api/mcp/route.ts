@@ -4,6 +4,10 @@ import { getTemplatePayload } from "@/lib/mcp/starter-templates";
 import { buildSpec } from "@/lib/mcp/spec-server";
 import { inferTemplateSlug, isStarterTemplateId } from "@/lib/feed/template";
 import {
+  GAME_CATEGORIES,
+  normalizeGameCategory,
+} from "@/lib/games/categories";
+import {
   FORGEVYN_BUCKET,
   FORGEVYN_RATIO,
   FORGEVYN_WORKFLOW,
@@ -291,6 +295,24 @@ function readHashtags(args: ToolArgs): string[] | undefined {
   return unique;
 }
 
+/**
+ * Category: undefined = not provided, null = explicitly cleared, string = set.
+ */
+function readCategory(args: ToolArgs): string | null | undefined {
+  if (args.category === undefined) return undefined;
+
+  if (args.category === null || args.category === "") return null;
+
+  const category = normalizeGameCategory(args.category);
+  if (!category) {
+    throw new ToolError(
+      `category must be one of: ${GAME_CATEGORIES.join(", ")}.`,
+    );
+  }
+
+  return category;
+}
+
 function readThumbnail(args: ToolArgs): string | null {
   const raw = args.thumbnail;
   if (raw === undefined) return null;
@@ -414,7 +436,7 @@ async function handleGetGame(auth: McpAuth, args: ToolArgs): Promise<unknown> {
   const { data, error } = await admin
     .from("games")
     .select(
-      "id, title, description, status, version, hashtags, template_slug, game_code, source_code, updated_at",
+      "id, title, description, status, version, hashtags, category, template_slug, game_code, source_code, updated_at",
     )
     .eq("id", gameId)
     .eq("creator_id", auth.userId)
@@ -450,6 +472,7 @@ async function handleGetGame(auth: McpAuth, args: ToolArgs): Promise<unknown> {
     status: data.status,
     version: num(data.version, 1),
     hashtags: Array.isArray(data.hashtags) ? data.hashtags : [],
+    category: typeof data.category === "string" ? data.category : null,
     template: data.template_slug ?? null,
     updatedAt: data.updated_at,
     sourceUrl,
@@ -517,6 +540,7 @@ async function handleDeploy(
     bundle_path: bundlePath,
     aspect_ratio: FORGEVYN_RATIO,
     hashtags: readHashtags(args) ?? [],
+    category: readCategory(args) ?? null,
     template_slug: readTemplate(args, code),
     thumbnail_url: thumbnail,
     status: "draft",
@@ -575,6 +599,7 @@ async function handleUpdate(
   const code = rawCode === undefined ? undefined : validateBundle(rawCode);
   const thumbnail = readThumbnail(args);
   const hashtags = readHashtags(args);
+  const category = readCategory(args);
   const template = isStarterTemplateId(args.template) ? args.template : undefined;
 
   const writesPending =
@@ -584,9 +609,9 @@ async function handleUpdate(
     hashtags !== undefined ||
     template !== undefined;
 
-  if (!writesPending && !thumbnail) {
+  if (!writesPending && !thumbnail && category === undefined) {
     throw new ToolError(
-      "Nothing to update. Pass code, title, description, hashtags, template or thumbnail.",
+      "Nothing to update. Pass code, title, description, hashtags, category, template or thumbnail.",
     );
   }
 
@@ -677,17 +702,22 @@ async function handleUpdate(
     pendingVersion = nextVersion;
   }
 
-  // Thumbnails are live assets, not part of the pending code update.
-  if (thumbnail) {
-    const { error: thumbnailError } = await admin
+  // Thumbnails and categories are live metadata, not part of the pending
+  // code update, so they apply immediately.
+  const liveUpdate: Record<string, unknown> = {};
+  if (thumbnail) liveUpdate.thumbnail_url = thumbnail;
+  if (category !== undefined) liveUpdate.category = category;
+
+  if (Object.keys(liveUpdate).length > 0) {
+    const { error: metadataError } = await admin
       .from("games")
-      .update({ thumbnail_url: thumbnail })
+      .update(liveUpdate)
       .eq("id", gameId)
       .eq("creator_id", auth.userId);
 
-    if (thumbnailError) {
+    if (metadataError) {
       throw new ToolError(
-        `Could not save the thumbnail: ${thumbnailError.message}`,
+        `Could not save the game metadata: ${metadataError.message}`,
         -32003,
       );
     }

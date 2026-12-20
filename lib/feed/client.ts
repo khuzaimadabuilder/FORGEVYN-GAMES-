@@ -161,6 +161,7 @@ function toCandidate(row: CandidateRow): FeedCandidate {
     created_at: stringValue(row.created_at),
     template_slug:
       typeof row.template_slug === "string" ? row.template_slug : null,
+    category: typeof row.category === "string" ? row.category : null,
     creator_id: stringValue(row.creator_id),
     creator_username:
       typeof row.creator_username === "string"

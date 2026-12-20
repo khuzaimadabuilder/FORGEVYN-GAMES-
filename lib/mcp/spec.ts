@@ -287,7 +287,7 @@ export const MCP_TOOLS = [
   {
     name: "get_game",
     description:
-      "Returns one of the authenticated developer's games with its full HTML source, title, description, status, version, hashtags and template. When an AI update is waiting, also returns pendingCode and pending metadata so you can keep improving it. URL-hosted games return their stored HTML snapshot when available (codeResolved + sourceUrl); otherwise they return the URL. Use it before update_game so an upgrade preserves the existing gameplay.",
+      "Returns one of the authenticated developer's games with its full HTML source, title, description, status, version, hashtags, category and template. When an AI update is waiting, also returns pendingCode and pending metadata so you can keep improving it. URL-hosted games return their stored HTML snapshot when available (codeResolved + sourceUrl); otherwise they return the URL. Use it before update_game so an upgrade preserves the existing gameplay.",
     inputSchema: {
       type: "object",
       required: ["gameId"],
@@ -339,6 +339,21 @@ export const MCP_TOOLS = [
             "Optional discovery tags, e.g. [\"arcade\",\"runner\"]. Letters, numbers and underscores, max 24 chars each.",
           items: { type: "string", minLength: 1, maxLength: 24 },
         },
+        category: {
+          type: "string",
+          enum: [
+            "arcade",
+            "action",
+            "puzzle",
+            "runner",
+            "shooter",
+            "casual",
+            "strategy",
+            "other",
+          ],
+          description:
+            "Optional game category used by Search filters and discovery ranking.",
+        },
         thumbnail: {
           type: "string",
           maxLength: 51200,
@@ -381,6 +396,21 @@ export const MCP_TOOLS = [
           description:
             "Optional discovery tags, e.g. [\"arcade\",\"runner\"]. Replaces existing tags.",
           items: { type: "string", minLength: 1, maxLength: 24 },
+        },
+        category: {
+          type: "string",
+          enum: [
+            "arcade",
+            "action",
+            "puzzle",
+            "runner",
+            "shooter",
+            "casual",
+            "strategy",
+            "other",
+          ],
+          description:
+            "Optional game category. Applied immediately (like the thumbnail) and used by Search filters and discovery ranking.",
         },
         thumbnail: {
           type: "string",

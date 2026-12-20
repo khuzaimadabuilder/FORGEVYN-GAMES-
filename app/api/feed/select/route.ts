@@ -84,6 +84,7 @@ function candidateFrom(value: unknown): FeedCandidate | null {
     hashtags: stringArray(row.hashtags, 40),
     thumbnail_url: typeof row.thumbnail_url === "string" ? row.thumbnail_url.slice(0, 2000) : null,
     template_slug: typeof row.template_slug === "string" ? row.template_slug.slice(0, 80) : null,
+    category: typeof row.category === "string" ? row.category.slice(0, 40) : null,
     creator_id: str(row.creator_id, 80),
     creator_username: typeof row.creator_username === "string" ? row.creator_username.slice(0, 80) : null,
     creator_country: typeof row.creator_country === "string" ? row.creator_country.slice(0, 2) : null,

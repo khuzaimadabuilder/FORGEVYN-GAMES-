@@ -211,6 +211,14 @@ Run `supabase/mfa-lockout.sql` (also appended to `supabase/schema.sql`) for the 
 - Sign-in goes through `POST /api/auth/sign-in`, which hashes the email (SHA-256), counts failures in the last 15 minutes (10 max), and returns a generic error that never reveals whether an email exists. Passwords are only forwarded to Supabase and never stored. `login_attempts` has RLS with no client policies (service role only).
 - When a session has a verified factor but is only aal1, a blocking code step appears before the app can be used. Moderators and developers must have MFA: `/moderation` and `/studio` show a "Protect your account" card without a factor, and server moderation routes reject aal1 tokens.
 
+### Categories, email preferences and developer analytics
+
+Run `supabase/categories-email-analytics.sql` (also appended to `supabase/schema.sql`).
+
+- **Categories**: `games.category` (arcade, action, puzzle, runner, shooter, casual, strategy, other). Editable in Studio → Game Library, accepted by MCP `deploy_game`/`update_game` (updates apply immediately like thumbnails), shown as Search filter chips, and weighted as a taste signal in the discovery ranking. The shared list lives in `lib/games/categories.ts`.
+- **Email preferences**: `profiles.email_moderation_notices` and `profiles.email_ban_notices` (both default on) are toggled in Settings → Messaging. Every Resend email path (moderation warn, ban and user-report actions) checks the recipient's preference first; in-app notifications are always sent.
+- **Analytics**: Studio → Analytics shows per-game plays, active minutes, likes and saves from `game_play_stats` and `games`, with totals, loading/empty/error states.
+
 Database setup is idempotent:
 
 ```bash

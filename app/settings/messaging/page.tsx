@@ -1,18 +1,68 @@
 "use client";
 
 import { useState } from "react";
-import { Eye, EyeOff, MessageCircle } from "lucide-react";
+import { Eye, EyeOff, Mail, MessageCircle } from "lucide-react";
 import { useToast } from "@/components/toast";
 import { SettingsShell } from "@/components/settings/settings-shell";
 import { ToggleCard } from "@/components/settings/toggle-card";
 import { useSettingsProfile } from "@/components/settings/use-settings-profile";
-import { setMessageRequests, setReadReceipts } from "@/lib/social/client";
+import {
+  setEmailPreferences,
+  setMessageRequests,
+  setReadReceipts,
+} from "@/lib/social/client";
 
 export default function MessagingSettingsPage() {
   const { user, profile, setProfile, error, setError } = useSettingsProfile();
   const { showToast } = useToast();
   const [messageBusy, setMessageBusy] = useState(false);
   const [receiptsBusy, setReceiptsBusy] = useState(false);
+  const [emailBusy, setEmailBusy] = useState<string | null>(null);
+
+  async function toggleEmail(kind: "moderation" | "bans") {
+    if (!profile || !user || emailBusy) return;
+
+    const current =
+      kind === "bans"
+        ? profile.email_ban_notices
+        : profile.email_moderation_notices;
+    const next = !current;
+    const optimistic =
+      kind === "bans"
+        ? { email_ban_notices: next }
+        : { email_moderation_notices: next };
+
+    setEmailBusy(kind);
+    setError(null);
+    setProfile({ ...profile, ...optimistic });
+
+    const updateError = await setEmailPreferences(
+      user.id,
+      kind === "bans" ? { bans: next } : { moderation: next },
+    );
+    setEmailBusy(null);
+
+    if (updateError) {
+      setProfile(
+        kind === "bans"
+          ? { ...profile, email_ban_notices: current }
+          : { ...profile, email_moderation_notices: current },
+      );
+      setError(updateError);
+      return;
+    }
+
+    showToast(
+      kind === "bans"
+        ? next
+          ? "Ban emails are on."
+          : "Ban emails are off."
+        : next
+          ? "Moderation emails are on."
+          : "Moderation emails are off.",
+      "success",
+    );
+  }
 
   async function toggleMessageRequests() {
     if (!profile || !user || messageBusy) return;
@@ -92,6 +142,30 @@ export default function MessagingSettingsPage() {
         disabled={!profile || receiptsBusy}
         onToggle={() => void toggleReadReceipts()}
         ariaLabel="Read receipts"
+      />
+
+      <h2 className="mt-6 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
+        Email notifications
+      </h2>
+
+      <ToggleCard
+        icon={<Mail className="h-4 w-4 text-accent" />}
+        title="Moderation emails"
+        description="Warnings and moderation updates about your games, sent to your account email."
+        checked={profile?.email_moderation_notices !== false}
+        disabled={!profile || emailBusy !== null}
+        onToggle={() => void toggleEmail("moderation")}
+        ariaLabel="Moderation emails"
+      />
+
+      <ToggleCard
+        icon={<Mail className="h-4 w-4 text-accent" />}
+        title="Ban emails"
+        description="Emails when your account or one of your games is banned."
+        checked={profile?.email_ban_notices !== false}
+        disabled={!profile || emailBusy !== null}
+        onToggle={() => void toggleEmail("bans")}
+        ariaLabel="Ban emails"
       />
     </SettingsShell>
   );

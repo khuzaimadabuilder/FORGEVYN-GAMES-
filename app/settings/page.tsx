@@ -31,7 +31,7 @@ const SECTIONS = [
   {
     href: "/settings/messaging",
     label: "Messaging",
-    description: "Message requests and read receipts",
+    description: "Message requests, read receipts and email notifications",
     keywords: [
       "messaging",
       "message requests",

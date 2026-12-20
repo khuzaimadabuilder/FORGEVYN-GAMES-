@@ -10,6 +10,8 @@ export type ProfileRow = {
   is_private: boolean;
   message_requests_enabled: boolean;
   read_receipts_enabled: boolean;
+  email_moderation_notices: boolean;
+  email_ban_notices: boolean;
   created_at: string;
 };
 
@@ -23,7 +25,7 @@ export type SocialState = {
 };
 
 const PROFILE_SELECT =
-  "id, username, display_name, bio, avatar_url, is_private, message_requests_enabled, read_receipts_enabled, created_at";
+  "id, username, display_name, bio, avatar_url, is_private, message_requests_enabled, read_receipts_enabled, email_moderation_notices, email_ban_notices, created_at";
 
 function normalizeProfile(row: Record<string, unknown>): ProfileRow {
   return {
@@ -38,6 +40,8 @@ function normalizeProfile(row: Record<string, unknown>): ProfileRow {
     is_private: Boolean(row.is_private),
     message_requests_enabled: Boolean(row.message_requests_enabled),
     read_receipts_enabled: row.read_receipts_enabled !== false,
+    email_moderation_notices: row.email_moderation_notices !== false,
+    email_ban_notices: row.email_ban_notices !== false,
     created_at: String(row.created_at),
   };
 }
@@ -185,6 +189,26 @@ export async function setReadReceipts(
   const { error } = await supabase
     .from("profiles")
     .update({ read_receipts_enabled: enabled })
+    .eq("id", userId);
+
+  return error?.message ?? null;
+}
+
+export async function setEmailPreferences(
+  userId: string,
+  prefs: { moderation?: boolean; bans?: boolean },
+): Promise<string | null> {
+  const update: Record<string, boolean> = {};
+  if (prefs.moderation !== undefined) {
+    update.email_moderation_notices = prefs.moderation;
+  }
+  if (prefs.bans !== undefined) update.email_ban_notices = prefs.bans;
+
+  if (Object.keys(update).length === 0) return null;
+
+  const { error } = await supabase
+    .from("profiles")
+    .update(update)
     .eq("id", userId);
 
   return error?.message ?? null;

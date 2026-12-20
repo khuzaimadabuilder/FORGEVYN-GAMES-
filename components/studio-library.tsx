@@ -29,6 +29,11 @@ import {
   compressThumbnail,
   type CompressedThumbnail,
 } from "@/lib/thumbnail";
+import {
+  GAME_CATEGORIES,
+  GAME_CATEGORY_LABELS,
+  isGameCategory,
+} from "@/lib/games/categories";
 
 const THUMBNAIL_BUCKET = "game-thumbnails";
 
@@ -47,6 +52,7 @@ type LibraryGame = {
   thumbnail_path: string | null;
   game_code: string;
   hashtags: string[];
+  category: string | null;
   updated_at: string;
   game_pending_updates?: PendingSummary[] | PendingSummary | null;
 };
@@ -98,7 +104,7 @@ export function StudioLibrary() {
       setError(null);
 
       const columns =
-        "id, title, status, version, storage_bytes, thumbnail_url, thumbnail_path, game_code, hashtags, updated_at";
+        "id, title, status, version, storage_bytes, thumbnail_url, thumbnail_path, game_code, hashtags, category, updated_at";
 
       const withPending = await supabase
         .from("games")
@@ -321,6 +327,7 @@ function LibraryGameCard({
   const { showToast } = useToast();
   const [title, setTitle] = useState(game.title);
   const [tags, setTags] = useState(game.hashtags.join(", "));
+  const [category, setCategory] = useState(game.category ?? "");
   const [busy, setBusy] = useState(false);
   const [compressing, setCompressing] = useState(false);
   const [selectedThumbnail, setSelectedThumbnail] =
@@ -505,7 +512,7 @@ function LibraryGameCard({
     setBusy(true);
     const { error } = await supabase
       .from("games")
-      .update({ hashtags: parsed })
+      .update({ hashtags: parsed, category: category || null })
       .eq("id", game.id);
     setBusy(false);
 
@@ -692,6 +699,11 @@ function LibraryGameCard({
                 Pending update v{pending.version}
               </span>
             )}
+            {isGameCategory(game.category) && (
+              <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-300">
+                {GAME_CATEGORY_LABELS[game.category]}
+              </span>
+            )}
           </div>
           <p className="mt-1 text-[11px] text-slate-500">
             v{game.version} · {formatStorage(game.storage_bytes)} · updated{" "}
@@ -810,6 +822,23 @@ function LibraryGameCard({
           <Save className="h-3.5 w-3.5" />
           Save tags
         </button>
+      </div>
+
+      <div className="mt-2 flex gap-2">
+        <select
+          value={category}
+          onChange={(event) => setCategory(event.target.value)}
+          aria-label="Category"
+          disabled={busy || locked}
+          className="h-10 min-w-0 flex-1 rounded-xl border border-white/[0.08] bg-black/30 px-3 text-xs text-white disabled:opacity-50"
+        >
+          <option value="">No category</option>
+          {GAME_CATEGORIES.map((value) => (
+            <option key={value} value={value}>
+              {GAME_CATEGORY_LABELS[value]}
+            </option>
+          ))}
+        </select>
       </div>
 
       <div className="mt-5">

@@ -29,6 +29,8 @@ export type FypCandidate = {
   hashtags: string[];
   thumbnail_url: string | null;
   template_slug: string | null;
+  /** Game category (arcade, puzzle, runner, …); nullable for older games. */
+  category?: string | null;
   creator_id: string;
   creator_username?: string | null;
   creator_avatar_url?: string | null;
@@ -307,6 +309,13 @@ function templateOf(game: FypCandidate): string | null {
   return null;
 }
 
+function categoryOf(game: { category?: string | null }): string | null {
+  const value = game.category;
+  if (typeof value !== "string") return null;
+  const cleaned = value.trim().toLowerCase();
+  return cleaned || null;
+}
+
 function ageInDays(createdAt: string, now: number): number {
   const created = Date.parse(createdAt);
   if (!Number.isFinite(created)) return 0;
@@ -348,6 +357,7 @@ export function isEligible(
 type TasteProfile = {
   tags: Map<string, number>;
   templates: Map<string, number>;
+  categories: Map<string, number>;
   creators: Map<string, number>;
   tagIdf: Map<string, number>;
   strength: number;
@@ -403,6 +413,7 @@ function buildTasteProfile(
 ): TasteProfile {
   const tags = new Map<string, number>();
   const templates = new Map<string, number>();
+  const categories = new Map<string, number>();
   const creators = new Map<string, number>();
   const tagIdf = new Map<string, number>();
   const byId = new Map(games.map((game) => [game.id, game]));
@@ -424,13 +435,19 @@ function buildTasteProfile(
     );
   }
 
-  type Meta = { tags: string[]; template: string | null; creatorId: string };
+  type Meta = {
+    tags: string[];
+    template: string | null;
+    category: string | null;
+    creatorId: string;
+  };
   const metaFor = (gameId: string): Meta | null => {
     const game = byId.get(gameId);
     if (game) {
       return {
         tags: tagsOf(game),
         template: templateOf(game),
+        category: categoryOf(game),
         creatorId: game.creator_id,
       };
     }
@@ -444,6 +461,12 @@ function buildTasteProfile(
       templates.set(
         meta.template,
         (templates.get(meta.template) ?? 0) + weight,
+      );
+    }
+    if (meta.category) {
+      categories.set(
+        meta.category,
+        (categories.get(meta.category) ?? 0) + weight,
       );
     }
     if (meta.creatorId) {
@@ -495,6 +518,7 @@ function buildTasteProfile(
     const meta = metaFor(entry.gameId) ?? {
       tags: entry.tags.map(normalizeTag).filter(Boolean),
       template: entry.template,
+      category: null,
       creatorId: "",
     };
     const ageDays = Math.max(
@@ -508,7 +532,7 @@ function buildTasteProfile(
     add(meta, Math.min(2.4, 0.6 + entry.seconds / 240) * decay);
   }
 
-  return { tags, templates, creators, tagIdf, strength };
+  return { tags, templates, categories, creators, tagIdf, strength };
 }
 
 function computeBaselines(games: FypCandidate[]): Baselines {
@@ -624,6 +648,14 @@ function tasteOf(game: FypCandidate, ctx: ScoreContext): number {
     }
   }
 
+  const category = categoryOf(game);
+  if (category) {
+    const affinity = ctx.profile.categories.get(category) ?? 0;
+    if (affinity !== 0) {
+      bonus += Math.sign(affinity) * Math.min(2.4, log(Math.abs(affinity))) * 0.9;
+    }
+  }
+
   const creatorAffinity = ctx.profile.creators.get(game.creator_id) ?? 0;
   if (creatorAffinity !== 0) {
     bonus +=
@@ -632,7 +664,7 @@ function tasteOf(game: FypCandidate, ctx: ScoreContext): number {
       0.85;
   }
 
-  return clamp(bonus, -4.5, 4.5);
+  return clamp(bonus, -5, 5);
 }
 
 function freshnessOf(game: FypCandidate, now: number): number {

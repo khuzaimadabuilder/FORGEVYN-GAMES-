@@ -331,22 +331,36 @@ export async function POST(request: Request) {
   let emailWarning: string | null = null;
 
   let targetEmail: string | null = null;
+  let emailOptedOut = false;
 
   if (resendKey && fromEmail) {
-    const { data: emailData, error: emailLookupError } = await supabase.rpc(
-      "get_moderator_target_email",
-      { target_user_id: game.creator_id },
-    );
+    // Respect the recipient's email preference before touching Resend.
+    const { data: recipient } = await supabase
+      .from("profiles")
+      .select("email_moderation_notices")
+      .eq("id", game.creator_id)
+      .maybeSingle();
 
-    if (emailLookupError || typeof emailData !== "string") {
-      emailWarning =
-        "Warning saved to notifications. Could not look up the developer's account email.";
-    } else {
-      targetEmail = emailData;
+    emailOptedOut = recipient?.email_moderation_notices === false;
+
+    if (!emailOptedOut) {
+      const { data: emailData, error: emailLookupError } = await supabase.rpc(
+        "get_moderator_target_email",
+        { target_user_id: game.creator_id },
+      );
+
+      if (emailLookupError || typeof emailData !== "string") {
+        emailWarning =
+          "Warning saved to notifications. Could not look up the developer's account email.";
+      } else {
+        targetEmail = emailData;
+      }
     }
   }
 
-  if (!resendKey || !fromEmail || !targetEmail) {
+  if (emailOptedOut) {
+    // The developer turned moderation emails off in Settings → Messaging.
+  } else if (!resendKey || !fromEmail || !targetEmail) {
     if (!emailWarning) {
       emailWarning =
         "Warning saved to the developer's notifications. Email is not configured for this server.";
