@@ -17,6 +17,7 @@ import {
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "@/components/auth-modal";
 import { ClickStats } from "@/components/click-stats";
+import { ProfileCompleteness } from "@/components/profile-completeness";
 import { useToast } from "@/components/toast";
 import {
   getProfileById,
@@ -54,11 +55,12 @@ export default function ProfilePage() {
   const [tab, setTab] = useState<"posted" | "saved">("posted");
   const [postedGames, setPostedGames] = useState<ProfileGame[]>([]);
   const [savedGames, setSavedGames] = useState<ProfileGame[]>([]);
+  const [clicksGiven, setClicksGiven] = useState(0);
 
   const load = useCallback(async () => {
     if (!user) return;
 
-    const [row, postedResult, savedResult] = await Promise.all([
+    const [row, postedResult, savedResult, clickResult] = await Promise.all([
       getProfileById(user.id),
       supabase
         .from("games")
@@ -73,9 +75,14 @@ export default function ProfilePage() {
         .eq("user_id", user.id)
         .order("created_at", { ascending: false })
         .limit(60),
+      supabase
+        .from("user_clicks")
+        .select("*", { count: "exact", head: true })
+        .eq("follower_id", user.id),
     ]);
 
     setProfile(row);
+    setClicksGiven(clickResult.count ?? 0);
     setDisplayName(row?.display_name ?? "");
     setUsername(row?.username ?? "");
     setBio(row?.bio ?? "");
@@ -283,6 +290,7 @@ export default function ProfilePage() {
                   Share
                 </button>
                 <button
+                  id="edit-profile"
                   type="button"
                   onClick={() => setEditing((value) => !value)}
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3 text-xs font-medium text-slate-200 transition-colors hover:text-accent"
@@ -401,6 +409,43 @@ export default function ProfilePage() {
           </form>
         )}
       </section>
+
+      <ProfileCompleteness
+        storageKey={`forgevyn:profile-checklist:${user.id}`}
+        items={[
+          {
+            label: "Add a profile picture",
+            done: Boolean(profile?.avatar_url),
+            href: "#edit-profile",
+          },
+          {
+            label: "Set a display name",
+            done: Boolean(profile?.display_name?.trim()),
+            href: "#edit-profile",
+          },
+          {
+            label: "Write a short bio",
+            done: Boolean(profile?.bio?.trim()),
+            href: "#edit-profile",
+          },
+          {
+            label: "Save a game",
+            done: savedGames.length > 0,
+          },
+          {
+            label: "Click a creator",
+            done: clicksGiven > 0,
+          },
+          ...(developer
+            ? [
+                {
+                  label: "Publish a game",
+                  done: postedGames.length > 0,
+                },
+              ]
+            : []),
+        ]}
+      />
 
       <div className="sticky top-0 z-30 -mx-4 mt-5 flex gap-2 border-b border-white/[0.06] bg-background/90 px-4 backdrop-blur sm:mx-0 sm:px-0">
         {(
