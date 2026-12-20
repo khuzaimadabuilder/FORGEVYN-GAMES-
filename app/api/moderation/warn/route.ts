@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { needsAssuranceStepUp } from "@/lib/auth-aal";
 
 /**
  * POST /api/moderation/warn
@@ -177,6 +178,16 @@ export async function POST(request: Request) {
   if (!moderator) {
     return Response.json(
       { error: "You don't have moderator access." },
+      { status: 403 },
+    );
+  }
+
+  if (needsAssuranceStepUp(token)) {
+    return Response.json(
+      {
+        error:
+          "Two-factor verification is required for moderator actions. Enter your authenticator code and try again.",
+      },
       { status: 403 },
     );
   }

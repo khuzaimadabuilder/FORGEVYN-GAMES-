@@ -19,6 +19,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
+import { MfaGate } from "@/components/mfa-gate";
 import { PendingMessageRequests } from "@/components/pending-message-requests";
 import { supabase } from "@/lib/supabase/client";
 
@@ -574,7 +575,7 @@ export default function ModerationPage() {
             </div>
           </div>
         ) : (
-          <>
+          <MfaGate area="moderation">
             <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               {stats.map((stat) => (
                 <div
@@ -699,7 +700,7 @@ export default function ModerationPage() {
                   ))}
               </div>
             )}
-          </>
+          </MfaGate>
         )}
       </div>
     </div>

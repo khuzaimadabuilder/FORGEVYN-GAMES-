@@ -5,6 +5,7 @@ import { BookOpen, ChevronDown, Gamepad2, Loader, Sparkles } from "lucide-react"
 import { useAuth } from "@/components/auth-modal";
 import { DeveloperRequiredCard } from "@/components/developer-required-card";
 import { DeveloperSettingsPanel } from "@/components/developer-settings-panel";
+import { MfaGate } from "@/components/mfa-gate";
 import { StudioLibrary } from "@/components/studio-library";
 import { StudioEarnings } from "@/components/studio-earnings";
 import { StudioRules } from "@/components/studio-rules";
@@ -76,7 +77,8 @@ export default function StudioPage() {
 
   return (
     <PageShell>
-      <div className="mx-auto w-full max-w-7xl px-4 pb-16 pt-8 sm:px-6 lg:px-8">
+      <MfaGate area="studio">
+        <div className="mx-auto w-full max-w-7xl px-4 pb-16 pt-8 sm:px-6 lg:px-8">
         <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-2xl font-semibold tracking-tight text-white sm:text-3xl">
@@ -179,7 +181,8 @@ export default function StudioPage() {
         ) : (
           <StudioRules />
         )}
-      </div>
+        </div>
+      </MfaGate>
     </PageShell>
   );
 }

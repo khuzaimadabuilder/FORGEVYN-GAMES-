@@ -203,6 +203,14 @@ Run `supabase/read-receipts-sessions.sql` (also appended to `supabase/schema.sql
 - Read receipts are on by default. Turning them off is mutual: `peer_last_seen()` returns null unless both participants have receipts enabled, so neither side ever sees a read time. `last_read_at` still powers unread counts; `last_seen_at` is the receipt timestamp and is only written when receipts are on. The thread refreshes the peer's seen time on new messages and every 15 seconds while visible.
 - Active sessions come from `/api/account/sessions`, which verifies the caller's token and reads only that user's rows via the security-definer `my_active_sessions()` RPC (`auth.sessions` is never exposed). Settings lists device/browser, last active, and marks the current device; "Sign out other devices" uses `signOut({ scope: 'others' })`. The admin SDK in this repo has no session-revoke API, so per-row revoke is not offered.
 
+### Two-factor authentication and sign-in lockout
+
+Run `supabase/mfa-lockout.sql` (also appended to `supabase/schema.sql`) for the lockout table. MFA itself uses Supabase's built-in TOTP support (already enabled in the dashboard).
+
+- Settings → Security manages TOTP enrollment (QR + secret + 6-digit verification), lists verified factors and removes them behind a custom confirm dialog.
+- Sign-in goes through `POST /api/auth/sign-in`, which hashes the email (SHA-256), counts failures in the last 15 minutes (10 max), and returns a generic error that never reveals whether an email exists. Passwords are only forwarded to Supabase and never stored. `login_attempts` has RLS with no client policies (service role only).
+- When a session has a verified factor but is only aal1, a blocking code step appears before the app can be used. Moderators and developers must have MFA: `/moderation` and `/studio` show a "Protect your account" card without a factor, and server moderation routes reject aal1 tokens.
+
 Database setup is idempotent:
 
 ```bash

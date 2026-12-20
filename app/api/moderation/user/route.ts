@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { getAdminSupabase } from "@/lib/supabase/admin";
+import { needsAssuranceStepUp } from "@/lib/auth-aal";
 
 /**
  * POST /api/moderation/user
@@ -141,6 +142,16 @@ export async function POST(request: Request) {
   }
   if (!moderator) {
     return Response.json({ error: "Only moderators can do that." }, { status: 403 });
+  }
+
+  if (needsAssuranceStepUp(token)) {
+    return Response.json(
+      {
+        error:
+          "Two-factor verification is required for moderator actions. Enter your authenticator code and try again.",
+      },
+      { status: 403 },
+    );
   }
 
   const table = reportType === "user" ? "user_reports" : "message_reports";

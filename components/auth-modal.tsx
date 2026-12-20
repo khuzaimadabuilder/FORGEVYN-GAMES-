@@ -22,6 +22,8 @@ import { supabase } from "@/lib/supabase/client";
 import { ensureChatIdentity } from "@/lib/chat/use-chat-identity";
 import { PasswordField } from "@/components/password-field";
 import { Turnstile, TURNSTILE_SITE_KEY } from "@/components/turnstile";
+import { MfaVerify } from "@/components/mfa-verify";
+import { getMfaState } from "@/lib/mfa";
 
 /**
  * Authentication toolkit:
@@ -78,6 +80,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [developerToken, setDeveloperToken] = useState(0);
   const [modalOpen, setModalOpen] = useState(false);
   const [reason, setReason] = useState<string | null>(null);
+  const [mfaRequired, setMfaRequired] = useState(false);
   const router = useRouter();
 
   // Fires INITIAL_SESSION immediately, then on every sign-in/out/refresh.
@@ -89,6 +92,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         // Signed in — no reason to keep the modal around.
         if (session?.user) setModalOpen(false);
+
+        // Deferred so no Supabase call runs inside the auth callback. When the
+        // account has a verified factor but this session is only aal1, a
+        // blocking code step is shown before the app can be used.
+        queueMicrotask(async () => {
+          const state = await getMfaState();
+          setMfaRequired(Boolean(session?.user) && state.needsCode);
+        });
       },
     );
 
@@ -213,6 +224,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
       {modalOpen && (
         <AuthModalPanel reason={reason} onClose={() => setModalOpen(false)} />
+      )}
+      {mfaRequired && (
+        <div
+          className="fixed inset-0 z-[300] flex items-center justify-center overflow-y-auto bg-black/90 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Two-factor verification"
+        >
+          <div className="w-full max-w-md">
+            <MfaVerify
+              onVerified={() => setMfaRequired(false)}
+              heading="Two-factor verification"
+              description="This account has an authenticator app. Enter the 6-digit code to finish signing in."
+            />
+            <button
+              type="button"
+              onClick={() => void signOut()}
+              className="mt-3 w-full rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-xs font-medium text-slate-300 transition-colors hover:text-white"
+            >
+              Sign out instead
+            </button>
+          </div>
+        </div>
       )}
     </AuthContext.Provider>
   );
@@ -345,18 +379,35 @@ export function AuthForm({
     setBusy(true);
 
     if (mode === "signin") {
-      const { error: signInError } = await supabase.auth.signInWithPassword({
-        email: trimmedEmail,
-        password,
-        options: { captchaToken: captchaToken ?? undefined },
+      // Server route: per-account lockout + attempt logging live there, and the
+      // password never touches our own storage or logs.
+      const response = await fetch("/api/auth/sign-in", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: trimmedEmail,
+          password,
+          captchaToken: captchaToken ?? undefined,
+        }),
       });
 
-      if (signInError) {
-        setError(signInError.message);
+      const payload = (await response.json().catch(() => null)) as {
+        accessToken?: string;
+        refreshToken?: string;
+        error?: string;
+      } | null;
+
+      if (!response.ok || !payload?.accessToken || !payload?.refreshToken) {
+        setError(payload?.error ?? "Could not sign in. Please try again.");
         resetCaptcha();
         setBusy(false);
         return;
       }
+
+      await supabase.auth.setSession({
+        access_token: payload.accessToken,
+        refresh_token: payload.refreshToken,
+      });
 
       setBusy(false);
       onSuccess?.();
