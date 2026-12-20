@@ -1919,6 +1919,8 @@ function GamePlayer({
     setFrameError(null);
     setAdRequest(null);
     setSignal(null);
+    // Re-seed the fresh frame with the latest saves (not the stale load-time copy).
+    setGameSaves({ ...savesRef.current });
     loadedRef.current = false;
     loggedRef.current.clear();
     logCountRef.current = 0;
@@ -1926,6 +1928,7 @@ function GamePlayer({
     playSecondsRef.current = 0;
     openedAtRef.current = Date.now();
     completedRef.current = false;
+    scoreSubmittedRef.current = false;
     setFrameKey((key) => key + 1);
   }
 
@@ -2102,7 +2105,6 @@ function GamePlayer({
         if (data.type === "STORAGE_CLEAR") {
           clearSavesRef.current = true;
           savesRef.current = {};
-          setGameSaves({});
           pendingSavesRef.current = {};
           pendingDeletesRef.current.clear();
           clearLocalGameSaves(game.id);
@@ -2128,7 +2130,8 @@ function GamePlayer({
           deleteLocalGameSave(game.id, key);
         }
 
-        setGameSaves({ ...savesRef.current });
+        // Deliberately no setGameSaves here: `gameSaves` seeds srcDoc, and
+        // changing it would reload the running iframe on every save.
         scheduleSave();
         return;
       }
