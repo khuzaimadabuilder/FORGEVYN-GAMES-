@@ -896,6 +896,8 @@
     } catch (error) {}
   }
 
+  loadSave();
+
   function totalStars() {
     var total = 0;
     for (var key in save.levels) {
@@ -903,6 +905,26 @@
     }
     return total;
   }
+
+  function currentScore() {
+    var s = totalStars() * 1000;
+    for (var key in save.levels) {
+      if (!Object.prototype.hasOwnProperty.call(save.levels, key)) continue;
+      var e = save.levels[key];
+      s += (e.stars || 0) * 100 + (e.pollen || 0) * 50;
+    }
+    return s;
+  }
+
+  function syncHighScore() {
+    var s = currentScore();
+    if (s > game.score.get()) {
+      game.score.set(s);
+      game.score.commitHigh();
+    }
+  }
+
+  syncHighScore();
 
   function levelEntry(i) {
     return save.levels[i] || { stars: 0, moves: 0, pollen: 0 };
@@ -1708,6 +1730,10 @@
     save.levels[levelIndex] = entry;
     save.unlocked = Math.max(save.unlocked, Math.min(LEVELS.length, levelIndex + 2));
     writeSave();
+    syncHighScore();
+    if (levelIndex + 1 >= LEVELS.length) {
+      game.gameOver({ score: currentScore(), highScore: game.score.high() });
+    }
     completeInfo = {
       stars: stars, moves: moves, allPollen: allPollen,
       pollen: pollenGot.filter(Boolean).length,

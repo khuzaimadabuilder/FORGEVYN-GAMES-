@@ -182,6 +182,20 @@ Run `supabase/safety-batch.sql` in the Supabase SQL editor (it is also appended 
 - Message reports include the decrypted text the reporter saw, because chat is end-to-end encrypted. Only the normalized SHA-256 hash of first-request text is stored server-side for spam detection.
 - Account bans call `auth.admin.updateUserById` in a server route with a long `ban_duration`; the service key never reaches the browser.
 
+### Game progress and leaderboards
+
+Run `supabase/game-progress-chat.sql` (also appended to `supabase/schema.sql`). It adds `game_scores` with a public read policy and the raises-only `submit_game_score()` RPC, plus the chat settings/message-action tables below.
+
+- The host injects a localStorage shim into every game (including URL-hosted games, fetched through `/api/game/source` and rendered inline). Every `STORAGE_SET`/`REMOVE`/`CLEAR` is persisted per game and user, debounced, and flushed on unmount; signed-out progress lives in device localStorage and is merged (never downgraded) on sign-in.
+- Games must call the engine's `score.commitHigh()` on every new best and send `{score, highScore}` with `GAME_OVER`. Gravity Garden restores `loadSave()` so unlocked levels, stars, moves and pollen survive reloads.
+- `/game` shows a **Scores** drawer with the top ten rows, refreshed after each submitted score.
+
+### Chat settings and message actions
+
+The same migration adds `conversation_participants.pinned_at/muted_at`, `messages.edited_at/reply_to_id`, `message_hides`, `message_pins`, and security-definer RPCs for pin/mute/hide/unhide/delete-for-me. Muted chats never badge; pinned chats and messages sort to the top. Desktop menus appear on hover, mobile opens the same menu via long-press (no permanent dots, no native context menu or text selection).
+
+Reply quotes are stored as `reply_to_id`; Edit, Forward and Copy decrypt in the browser and re-encrypt for the destination using ECDH. Only ciphertext reaches Supabase. "Delete from me" hides a bubble locally for one user; "Take it back" deletes it for everyone. Pending message requests create an in-app `message_request` notification (no email) via a deferred trigger, linked to `/messages/<conversationId>`.
+
 Database setup is idempotent:
 
 ```bash

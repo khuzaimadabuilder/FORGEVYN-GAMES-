@@ -700,6 +700,14 @@
 
   loadProfile();
 
+  function syncHighScore() {
+    var score = Math.floor(run ? run.haul : 0);
+    if (score > game.score.high()) {
+      game.score.set(score);
+      game.score.commitHigh();
+    }
+  }
+
   // ---------------------------------------------------------------- state
 
   var state = 'title';
@@ -1132,10 +1140,8 @@
     saveProfile();
     state = 'over';
     shake = 0.5;
-    ForgeVynMini.postHost('GAME_OVER', {
-      score: Math.floor(run.haul),
-      highScore: Math.floor(profile.bestHaul)
-    });
+    game.score.set(Math.floor(run.haul));
+    game.gameOver({ score: Math.floor(run.haul), highScore: game.score.high() });
   }
 
   function catchPlayer() {
@@ -1506,6 +1512,7 @@
         }
         run.haul += val;
         run.data += dat;
+        syncHighScore();
         spawnBurst(l.x, l.y, color, l.type === 'diamond' ? 18 : 8, 1);
         floatText(l.x, l.y - 10, label, color);
       }
@@ -1621,6 +1628,7 @@
         shaft.locked = false;
         run.haul += 220 * run.floor;
         run.data += 6;
+        syncHighScore();
         shake = 0.75;
         slow = Math.max(slow, 0.45);
         spawnBurst(core.x, core.y, '#f08a6a', 34, 2);

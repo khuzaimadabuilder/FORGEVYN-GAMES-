@@ -843,6 +843,14 @@
     run.nodeChoices = unique;
   }
 
+  function syncHighScore() {
+    var score = run ? Math.floor(run.cargoValue) : 0;
+    if (score > game.score.high()) {
+      game.score.set(score);
+      game.score.commitHigh();
+    }
+  }
+
   function cargoAdd(type) {
     var cfg = {
       ore: { value: 12, weight: 3 },
@@ -857,6 +865,7 @@
     run.cargo.push(item);
     run.cargoWeight += item.weight;
     run.cargoValue += item.value;
+    syncHighScore();
   }
 
   function damageRun(amount) {
@@ -896,6 +905,8 @@
       gained: scrapGain,
       weight: run.cargoWeight
     };
+    game.score.set(Math.floor(cargoVal));
+    game.gameOver({ score: Math.floor(cargoVal), highScore: game.score.high() });
     state = 'results';
     if (kind === 'dead') {
       sfx('over');

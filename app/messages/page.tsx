@@ -1,21 +1,31 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  BellOff,
   Loader,
   MessageCircle,
+  MoreHorizontal,
+  Pin,
   Search,
+  Trash2,
   UserRound,
 } from "lucide-react";
 import { useAuth } from "@/components/auth-modal";
+import { useToast } from "@/components/toast";
 import { supabase } from "@/lib/supabase/client";
 import {
+  deleteConversationForMe,
+  getMyConversationSettings,
   listConversations,
   respondMessageRequest,
+  setConversationMuted,
+  setConversationPinned,
   type ConversationSummary,
 } from "@/lib/chat/client";
+import { useDismissableMenu } from "@/lib/use-dismissable-menu";
 
 type InboxRow = {
   id: string;
@@ -28,6 +38,8 @@ type InboxRow = {
   createdAt: string;
   status: string;
   requestedBy: string | null;
+  pinnedAt: string | null;
+  mutedAt: string | null;
 };
 
 function formatWhen(value: string | null): string {
@@ -66,6 +78,8 @@ function fromSummary(row: Record<string, unknown>): InboxRow {
     status: String(row.status ?? "accepted"),
     requestedBy:
       typeof row.requested_by === "string" ? row.requested_by : null,
+    pinnedAt: null,
+    mutedAt: null,
   };
 }
 
@@ -81,6 +95,8 @@ function fromConversation(row: ConversationSummary): InboxRow {
     createdAt: row.created_at,
     status: row.status,
     requestedBy: row.requestedBy,
+    pinnedAt: null,
+    mutedAt: null,
   };
 }
 
@@ -124,10 +140,17 @@ export default function MessagesPage() {
 }
 
 function Inbox({ userId }: { userId: string }) {
+  const { showToast } = useToast();
   const [rows, setRows] = useState<InboxRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const longPressRef = useRef<number | null>(null);
+
+  useDismissableMenu(Boolean(menuId), () => setMenuId(null), menuRef);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -140,7 +163,24 @@ function Inbox({ userId }: { userId: string }) {
         ? summary.data.map((row) => fromSummary(row as Record<string, unknown>))
         : (await listConversations(userId)).map(fromConversation);
 
-    setRows(nextRows);
+    const settings = await getMyConversationSettings();
+    const decorated = nextRows.map((row) => ({
+      ...row,
+      pinnedAt: settings[row.id]?.pinnedAt ?? null,
+      mutedAt: settings[row.id]?.mutedAt ?? null,
+    }));
+
+    decorated.sort((a, b) => {
+      if (Boolean(a.pinnedAt) !== Boolean(b.pinnedAt)) {
+        return a.pinnedAt ? -1 : 1;
+      }
+      return (
+        new Date(b.lastMessageAt ?? b.createdAt).getTime() -
+        new Date(a.lastMessageAt ?? a.createdAt).getTime()
+      );
+    });
+
+    setRows(decorated);
 
     // Opening the inbox clears its unread badges and the sidebar count.
     const unreadRows = nextRows.filter((row) => row.unread > 0);
@@ -191,6 +231,69 @@ function Inbox({ userId }: { userId: string }) {
     await respondMessageRequest(row.id, accept);
     await load();
     window.dispatchEvent(new Event("forgevyn:unread"));
+  }
+
+  async function togglePin(row: InboxRow) {
+    setMenuId(null);
+    setBusyId(row.id);
+
+    const error = await setConversationPinned(row.id, !row.pinnedAt);
+    if (error) {
+      showToast("Could not update this chat.", "error");
+    } else {
+      showToast(row.pinnedAt ? "Chat unpinned." : "Chat pinned.", "success");
+      await load();
+    }
+
+    setBusyId(null);
+  }
+
+  async function toggleMute(row: InboxRow) {
+    setMenuId(null);
+    setBusyId(row.id);
+
+    const error = await setConversationMuted(row.id, !row.mutedAt);
+    if (error) {
+      showToast("Could not update this chat.", "error");
+    } else {
+      showToast(row.mutedAt ? "Chat unmuted." : "Chat muted.", "success");
+      await load();
+    }
+
+    setBusyId(null);
+  }
+
+  async function removeChat(row: InboxRow) {
+    setMenuId(null);
+    if (!window.confirm(`Delete this chat for you? @${row.username} keeps theirs.`)) {
+      return;
+    }
+
+    setBusyId(row.id);
+    const error = await deleteConversationForMe(row.id);
+    if (error) {
+      showToast("Could not delete this chat.", "error");
+    } else {
+      showToast("Chat deleted.", "success");
+      await load();
+      window.dispatchEvent(new Event("forgevyn:unread"));
+    }
+    setBusyId(null);
+  }
+
+  function startLongPress(row: InboxRow) {
+    if (longPressRef.current !== null) window.clearTimeout(longPressRef.current);
+    longPressRef.current = window.setTimeout(() => {
+      setMenuId(row.id);
+      longPressRef.current = null;
+    }, 450);
+  }
+
+  function cancelLongPress() {
+    if (longPressRef.current !== null) {
+      window.clearTimeout(longPressRef.current);
+      longPressRef.current = null;
+    }
   }
 
   return (
@@ -330,7 +433,19 @@ function Inbox({ userId }: { userId: string }) {
                 ) : (
                   <ul className="divide-y divide-white/[0.06]">
                     {chats.map((row) => (
-                      <li key={row.id}>
+                      <li
+                        key={row.id}
+                        className="group relative select-none"
+                        style={{ WebkitTouchCallout: "none" }}
+                        onContextMenu={(event) => {
+                          event.preventDefault();
+                          cancelLongPress();
+                          setMenuId(row.id);
+                        }}
+                        onTouchStart={() => startLongPress(row)}
+                        onTouchEnd={cancelLongPress}
+                        onTouchMove={cancelLongPress}
+                      >
                         <Link
                           href={`/messages/${row.id}`}
                           className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.04]"
@@ -346,7 +461,7 @@ function Inbox({ userId }: { userId: string }) {
                             ) : (
                               <UserRound className="h-5 w-5" />
                             )}
-                            {row.unread > 0 && (
+                            {row.unread > 0 && !row.mutedAt && (
                               <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-bold text-[#04120a]">
                                 {row.unread > 9 ? "9+" : row.unread}
                               </span>
@@ -355,8 +470,16 @@ function Inbox({ userId }: { userId: string }) {
 
                           <span className="min-w-0 flex-1">
                             <span className="flex items-center justify-between gap-2">
-                              <span className="truncate text-sm font-medium text-white">
-                                {row.displayName ?? row.username}
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                {row.pinnedAt && (
+                                  <Pin className="h-3 w-3 shrink-0 text-accent" />
+                                )}
+                                {row.mutedAt && (
+                                  <BellOff className="h-3 w-3 shrink-0 text-slate-500" />
+                                )}
+                                <span className="truncate text-sm font-medium text-white">
+                                  {row.displayName ?? row.username}
+                                </span>
                               </span>
                               <span className="shrink-0 text-[10px] text-slate-500">
                                 {formatWhen(row.lastMessageAt ?? row.createdAt)}
@@ -371,6 +494,50 @@ function Inbox({ userId }: { userId: string }) {
                             </span>
                           </span>
                         </Link>
+
+                        <button
+                          type="button"
+                          aria-label={`Options for ${row.username}`}
+                          onClick={() => setMenuId(menuId === row.id ? null : row.id)}
+                          className="absolute right-2 top-3.5 rounded-lg p-1.5 text-slate-400 opacity-0 transition-colors hover:bg-white/10 hover:text-white focus-visible:opacity-100 group-hover:opacity-100"
+                        >
+                          <MoreHorizontal className="h-4 w-4" />
+                        </button>
+
+                        {menuId === row.id && (
+                          <div
+                            ref={menuRef}
+                            className="animate-pop absolute right-2 top-12 z-30 w-44 overflow-hidden rounded-xl border border-white/10 bg-[#0b1424] shadow-xl"
+                          >
+                            <button
+                              type="button"
+                              disabled={busyId === row.id}
+                              onClick={() => void togglePin(row)}
+                              className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-xs font-medium text-slate-200 transition-colors hover:bg-white/5 hover:text-accent disabled:opacity-50"
+                            >
+                              <Pin className="h-3.5 w-3.5" />
+                              {row.pinnedAt ? "Unpin" : "Pin"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyId === row.id}
+                              onClick={() => void toggleMute(row)}
+                              className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-xs font-medium text-slate-200 transition-colors hover:bg-white/5 hover:text-accent disabled:opacity-50"
+                            >
+                              <BellOff className="h-3.5 w-3.5" />
+                              {row.mutedAt ? "Unmute" : "Mute"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyId === row.id}
+                              onClick={() => void removeChat(row)}
+                              className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-xs font-medium text-rose-300 transition-colors hover:bg-rose-500/10 disabled:opacity-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Delete
+                            </button>
+                          </div>
+                        )}
                       </li>
                     ))}
                   </ul>

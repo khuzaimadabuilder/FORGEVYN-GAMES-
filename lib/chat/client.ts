@@ -31,6 +31,23 @@ export type MessageRow = {
   ciphertext: string;
   iv: string;
   created_at: string;
+  edited_at?: string | null;
+  reply_to_id?: string | null;
+};
+
+export type ConversationSettings = {
+  conversationId: string;
+  pinnedAt: string | null;
+  mutedAt: string | null;
+};
+
+export type PinnedMessage = {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  ciphertext: string;
+  iv: string;
+  created_at: string;
 };
 
 function toPeer(value: unknown): ChatPeer | null {
@@ -244,7 +261,9 @@ export async function getMessages(
 ): Promise<MessageRow[]> {
   const { data, error } = await supabase
     .from("messages")
-    .select("id, conversation_id, sender_id, ciphertext, iv, created_at")
+    .select(
+      "id, conversation_id, sender_id, ciphertext, iv, created_at, edited_at, reply_to_id",
+    )
     .eq("conversation_id", conversationId)
     .order("created_at", { ascending: true })
     .limit(300);
@@ -321,7 +340,9 @@ export async function sendRequestMessage(input: {
 
   const { data: row, error: readError } = await supabase
     .from("messages")
-    .select("id, conversation_id, sender_id, ciphertext, iv, created_at")
+    .select(
+      "id, conversation_id, sender_id, ciphertext, iv, created_at, edited_at, reply_to_id",
+    )
     .eq("id", data as string)
     .single();
 
@@ -336,6 +357,7 @@ export async function sendMessage(input: {
   conversationId: string;
   senderId: string;
   payload: EncryptedPayload;
+  replyToId?: string | null;
 }): Promise<{ row: MessageRow | null; error: string | null }> {
   const { data, error } = await supabase
     .from("messages")
@@ -344,10 +366,114 @@ export async function sendMessage(input: {
       sender_id: input.senderId,
       ciphertext: input.payload.ciphertext,
       iv: input.payload.iv,
+      reply_to_id: input.replyToId ?? null,
     })
-    .select("id, conversation_id, sender_id, ciphertext, iv, created_at")
+    .select(
+      "id, conversation_id, sender_id, ciphertext, iv, created_at, edited_at, reply_to_id",
+    )
     .single();
 
   if (error || !data) return { row: null, error: error?.message ?? "Send failed." };
   return { row: data as MessageRow, error: null };
+}
+
+/** Re-encrypt an edited message; only the ciphertext reaches the server. */
+export async function editMessage(input: {
+  messageId: string;
+  payload: EncryptedPayload;
+}): Promise<string | null> {
+  const { error } = await supabase
+    .from("messages")
+    .update({
+      ciphertext: input.payload.ciphertext,
+      iv: input.payload.iv,
+      edited_at: new Date().toISOString(),
+    })
+    .eq("id", input.messageId);
+
+  return error?.message ?? null;
+}
+
+export async function deleteMessageForMe(id: string): Promise<string | null> {
+  const { error } = await supabase.rpc("hide_message", { p_message_id: id });
+  return error?.message ?? null;
+}
+
+export async function pinMessage(id: string): Promise<string | null> {
+  const { error } = await supabase.rpc("pin_message", { p_message_id: id });
+  return error?.message ?? null;
+}
+
+export async function unpinMessage(id: string): Promise<string | null> {
+  const { error } = await supabase.rpc("unpin_message", { p_message_id: id });
+  return error?.message ?? null;
+}
+
+export async function getPinnedMessages(): Promise<PinnedMessage[]> {
+  const { data, error } = await supabase
+    .from("message_pins")
+    .select(
+      "messages:message_id ( id, conversation_id, sender_id, ciphertext, iv, created_at )",
+    )
+    .order("created_at", { ascending: false });
+
+  if (error || !data) return [];
+
+  return data
+    .map((row) => {
+      const nested = row.messages as unknown;
+      const message = Array.isArray(nested) ? nested[0] : nested;
+      if (!message || typeof message !== "object") return null;
+      return message as PinnedMessage;
+    })
+    .filter((message): message is PinnedMessage => message !== null);
+}
+
+export async function getMyConversationSettings(): Promise<
+  Record<string, ConversationSettings>
+> {
+  const { data, error } = await supabase.rpc("my_conversation_settings");
+  if (error || !data) return {};
+
+  const settings: Record<string, ConversationSettings> = {};
+  for (const row of data as Array<Record<string, unknown>>) {
+    if (typeof row.conversation_id !== "string") continue;
+    settings[row.conversation_id] = {
+      conversationId: row.conversation_id,
+      pinnedAt: typeof row.pinned_at === "string" ? row.pinned_at : null,
+      mutedAt: typeof row.muted_at === "string" ? row.muted_at : null,
+    };
+  }
+  return settings;
+}
+
+export async function setConversationPinned(
+  conversationId: string,
+  pinned: boolean,
+): Promise<string | null> {
+  const { error } = await supabase.rpc("set_conversation_pinned", {
+    p_conversation_id: conversationId,
+    p_pinned: pinned,
+  });
+  return error?.message ?? null;
+}
+
+export async function setConversationMuted(
+  conversationId: string,
+  muted: boolean,
+): Promise<string | null> {
+  const { error } = await supabase.rpc("set_conversation_muted", {
+    p_conversation_id: conversationId,
+    p_muted: muted,
+  });
+  return error?.message ?? null;
+}
+
+export async function deleteConversationForMe(
+  conversationId: string,
+): Promise<string | null> {
+  const { error } = await supabase.rpc("delete_conversation_for_me", {
+    p_conversation_id: conversationId,
+  });
+  return error?.message ?? null;
 }

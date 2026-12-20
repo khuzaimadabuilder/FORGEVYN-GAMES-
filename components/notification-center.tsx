@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Bell,
   Check,
@@ -11,6 +12,7 @@ import {
   MessageSquare,
   ShieldAlert,
   Sparkles,
+  UserRound,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "@/components/auth-modal";
@@ -30,6 +32,7 @@ function iconForType(type: string) {
   if (type === "moderation_warning") return <ShieldAlert className="h-4 w-4" />;
   if (type === "game_like") return <Heart className="h-4 w-4" />;
   if (type === "game_comment") return <MessageSquare className="h-4 w-4" />;
+  if (type === "message_request") return <UserRound className="h-4 w-4" />;
   return <Sparkles className="h-4 w-4" />;
 }
 
@@ -79,6 +82,7 @@ export function NotificationCenter({
   variant?: "popover" | "page";
 }) {
   const { user } = useAuth();
+  const router = useRouter();
 
   const [notifications, setNotifications] = useState<NotificationRow[]>([]);
   const [open, setOpen] = useState(false);
@@ -331,6 +335,10 @@ export function NotificationCenter({
                       typeof item.data?.gameId === "string"
                         ? item.data.gameId
                         : null;
+                    const conversationId =
+                      typeof item.data?.conversationId === "string"
+                        ? item.data.conversationId
+                        : null;
 
                     return (
                       <li
@@ -382,6 +390,17 @@ export function NotificationCenter({
                             className="shrink-0 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition-colors hover:text-accent"
                           >
                             View
+                          </Link>
+                        )}
+                        {conversationId && (
+                          <Link
+                            href={`/messages/${conversationId}`}
+                            onClick={() => {
+                              if (!item.read_at) void markRead(item.id);
+                            }}
+                            className="shrink-0 rounded-lg border border-accent/30 bg-accent/10 px-2.5 py-1.5 text-[11px] font-medium text-accent transition-colors hover:brightness-110"
+                          >
+                            Reply
                           </Link>
                         )}
                       </li>
@@ -465,6 +484,13 @@ export function NotificationCenter({
                       type="button"
                       onClick={() => {
                         if (!item.read_at) void markRead(item.id);
+                        const conversationId =
+                          typeof item.data?.conversationId === "string"
+                            ? item.data.conversationId
+                            : null;
+                        if (conversationId) {
+                          router.push(`/messages/${conversationId}`);
+                        }
                       }}
                       className={`flex w-full items-start gap-3 px-4 py-3 text-left transition hover:bg-white/[0.04] ${
                         item.read_at ? "opacity-60" : ""

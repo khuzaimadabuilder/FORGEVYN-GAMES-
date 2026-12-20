@@ -28,6 +28,7 @@ import {
   RefreshCw,
   RotateCcw,
   Share2,
+  Trophy,
   UserRound,
   Volume2,
   VolumeX,
@@ -43,7 +44,16 @@ import {
 } from "@/components/game-error-boundary";
 import { injectCrashBridge, logGameCrash } from "@/lib/game-crash";
 import { injectHostBridge } from "@/lib/game-host-bridge";
+import {
+  clearLocalGameSaves,
+  deleteLocalGameSave,
+  loadLocalGameSaves,
+  mergeLocalGameSaves,
+  saveLocalGameSaves,
+  writeLocalGameSave,
+} from "@/lib/game-saves";
 import { GameComments } from "@/components/game-comments";
+import { GameLeaderboard } from "@/components/game-leaderboard";
 import { ClickButton } from "@/components/click-button";
 import { ShareGameSheet } from "@/components/share-game-sheet";
 import {
@@ -100,6 +110,35 @@ function formatCount(value: number): string {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
   if (value >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
   return String(value);
+}
+
+/** Read a saved level/unlock value without assuming a specific game's key names. */
+function readBestLevel(saves: Record<string, string>): number {
+  let best = 0;
+
+  for (const [key, value] of Object.entries(saves)) {
+    if (!/level|unlock|sector|stage/i.test(key)) continue;
+
+    if (/^[{[]/.test(value)) {
+      try {
+        const parsed: unknown = JSON.parse(value);
+        if (parsed && typeof parsed === "object") {
+          const unlocked = (parsed as { unlocked?: unknown }).unlocked;
+          if (typeof unlocked === "number" && Number.isFinite(unlocked)) {
+            best = Math.max(best, Math.floor(unlocked));
+          }
+        }
+      } catch {
+        // Ignore malformed progress JSON.
+      }
+      continue;
+    }
+
+    const numeric = Number(value);
+    if (Number.isFinite(numeric)) best = Math.max(best, Math.floor(numeric));
+  }
+
+  return Math.min(100000, Math.max(0, best));
 }
 
 function thumbnailStyle(game: FeedGame): CSSProperties {
@@ -1740,6 +1779,8 @@ type AdRequest = {
 type GameSignal = {
   type: "GAME_OVER" | "PLAY_TIME_PING";
   seconds?: number;
+  score?: number;
+  highScore?: number;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1773,6 +1814,57 @@ function GamePlayer({
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [muted, setMuted] = useState(false);
   const [gameSaves, setGameSaves] = useState<Record<string, string> | null>(null);
+  const [resolvedCode, setResolvedCode] = useState<string | null>(null);
+  const [sourceError, setSourceError] = useState<string | null>(null);
+  const [scoresOpen, setScoresOpen] = useState(false);
+  const [scoreVersion, setScoreVersion] = useState(0);
+
+  // URL-hosted games are pulled through a server allowlist and rendered inline
+  // so they receive the same progress bridge as uploaded games.
+  useEffect(() => {
+    if (!isUrl) {
+      queueMicrotask(() => {
+        setResolvedCode(code);
+        setSourceError(null);
+      });
+      return;
+    }
+
+    let cancelled = false;
+    queueMicrotask(() => {
+      setResolvedCode(null);
+      setSourceError(null);
+    });
+
+    queueMicrotask(async () => {
+      try {
+        const response = await fetch(
+          `/api/game/source?url=${encodeURIComponent(code)}`,
+          { cache: "no-store" },
+        );
+        const payload = (await response.json().catch(() => ({}))) as {
+          html?: string;
+          error?: string;
+        };
+
+        if (cancelled) return;
+
+        if (!response.ok || !payload.html) {
+          setSourceError(payload.error ?? "This game could not be loaded.");
+          return;
+        }
+
+        setResolvedCode(payload.html);
+      } catch {
+        if (!cancelled) setSourceError("This game could not be loaded right now.");
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [code, isUrl]);
+
   const savesRef = useRef<Record<string, string>>({});
   const pendingSavesRef = useRef<Record<string, string>>({});
   const pendingDeletesRef = useRef<Set<string>>(new Set());
@@ -1800,6 +1892,7 @@ function GamePlayer({
   const playSecondsRef = useRef(0);
   const openedAtRef = useRef(0);
   const completedRef = useRef(false);
+  const scoreSubmittedRef = useRef(false);
   const onPlayTimeRef = useRef(onPlayTime);
   const onCompleteRef = useRef(onComplete);
 
@@ -1842,6 +1935,9 @@ function GamePlayer({
       window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
+
+    // Signed-out progress always survives on this device; signing in merges it.
+    saveLocalGameSaves(game.id, savesRef.current);
 
     if (!userId) return;
 
@@ -1900,25 +1996,16 @@ function GamePlayer({
 
     queueMicrotask(async () => {
       if (!userId) {
-        savesRef.current = {};
-        setGameSaves({});
+        const local = loadLocalGameSaves(game.id);
+        savesRef.current = local;
+        setGameSaves(local);
         return;
       }
 
-      const { data } = await supabase
-        .from("game_saves")
-        .select("key, value")
-        .eq("user_id", userId)
-        .eq("game_id", game.id);
+      // A signed-in player may have used this device before signing in.
+      const map = await mergeLocalGameSaves(userId, game.id);
 
       if (cancelled) return;
-
-      const map: Record<string, string> = {};
-      for (const row of data ?? []) {
-        if (typeof row.key === "string") {
-          map[row.key] = typeof row.value === "string" ? row.value : "";
-        }
-      }
 
       savesRef.current = map;
       setGameSaves(map);
@@ -2015,8 +2102,10 @@ function GamePlayer({
         if (data.type === "STORAGE_CLEAR") {
           clearSavesRef.current = true;
           savesRef.current = {};
+          setGameSaves({});
           pendingSavesRef.current = {};
           pendingDeletesRef.current.clear();
+          clearLocalGameSaves(game.id);
           scheduleSave();
           return;
         }
@@ -2031,12 +2120,15 @@ function GamePlayer({
           savesRef.current[key] = value;
           pendingSavesRef.current[key] = value;
           pendingDeletesRef.current.delete(key);
+          writeLocalGameSave(game.id, key, value);
         } else {
           delete savesRef.current[key];
           delete pendingSavesRef.current[key];
           pendingDeletesRef.current.add(key);
+          deleteLocalGameSave(game.id, key);
         }
 
+        setGameSaves({ ...savesRef.current });
         scheduleSave();
         return;
       }
@@ -2058,12 +2150,43 @@ function GamePlayer({
           p_active_seconds: playSecondsRef.current,
         });
 
-        if (data.type === "GAME_OVER" && !completedRef.current) {
-          completedRef.current = true;
-          onCompleteRef.current?.();
+        const score =
+          typeof detail.score === "number" && Number.isFinite(detail.score)
+            ? Math.max(0, Math.floor(detail.score))
+            : undefined;
+        const highScore =
+          typeof detail.highScore === "number" && Number.isFinite(detail.highScore)
+            ? Math.max(0, Math.floor(detail.highScore))
+            : undefined;
+
+        if (data.type === "GAME_OVER") {
+          if (!completedRef.current) {
+            completedRef.current = true;
+            onCompleteRef.current?.();
+          }
+
+          // High scores are also saved on every new best through STORAGE_SET;
+          // this RPC keeps the monotonic leaderboard row in sync on game over.
+          if (!scoreSubmittedRef.current && userId) {
+            scoreSubmittedRef.current = true;
+            const finalScore = Math.max(score ?? 0, highScore ?? 0);
+            void supabase
+              .rpc("submit_game_score", {
+                p_game_id: game.id,
+                p_score: finalScore,
+                p_level: readBestLevel(savesRef.current),
+              })
+              .then(({ error: scoreError }) => {
+                if (scoreError) {
+                  scoreSubmittedRef.current = false;
+                  return;
+                }
+                setScoreVersion((version) => version + 1);
+              });
+          }
         }
 
-        setSignal({ type: data.type, seconds });
+        setSignal({ type: data.type, seconds, score, highScore });
       }
     }
 
@@ -2114,6 +2237,8 @@ function GamePlayer({
     setFrameError(message);
   }
 
+  const renderCode = isUrl ? resolvedCode : code;
+
   return (
     <div
       className="fixed inset-0 z-[100] flex flex-col bg-black/85 backdrop-blur-sm"
@@ -2157,10 +2282,25 @@ function GamePlayer({
             <span className="hidden sm:inline">Comments</span>
           </button>
 
+          <button
+            type="button"
+            onClick={() => {
+              setScoresOpen((value) => !value);
+              setCommentsOpen(false);
+            }}
+            aria-pressed={scoresOpen}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 text-slate-200 transition-colors hover:border-white/20 hover:text-white"
+          >
+            <Trophy className="h-3.5 w-3.5 text-accent" />
+            <span className="hidden sm:inline">Scores</span>
+          </button>
+
           {signal && (
             <span className="hidden rounded-full border border-accent/30 bg-accent/10 px-2.5 py-1 text-accent sm:inline-flex">
               {signal.type === "GAME_OVER"
-                ? "Game over"
+                ? signal.highScore !== undefined
+                  ? `Best ${signal.highScore.toLocaleString()}`
+                  : "Game over"
                 : `Played ${Math.floor((signal.seconds ?? 0) / 60)}m ${(signal.seconds ?? 0) % 60}s`}
             </span>
           )}
@@ -2199,23 +2339,21 @@ function GamePlayer({
             onReload={reloadFrame}
             onNext={onNext}
           >
-            {frameError ? (
+            {frameError || sourceError ? (
               <GameCrashFallback onReload={reloadFrame} onNext={onNext} />
-            ) : gameSaves === null ? (
+            ) : gameSaves === null || (isUrl && resolvedCode === null) ? (
               <div className="flex h-full w-full items-center justify-center bg-black">
                 <Loader className="h-6 w-6 animate-spin text-accent" />
               </div>
-            ) : code ? (
+            ) : renderCode ? (
               <>
                 <iframe
                   ref={iframeRef}
                   key={`${game.id}-${frameKey}`}
-                  src={isUrl ? code : undefined}
-                  srcDoc={
-                    isUrl
-                      ? undefined
-                      : injectHostBridge(injectCrashBridge(code), gameSaves ?? {})
-                  }
+                  srcDoc={injectHostBridge(
+                    injectCrashBridge(renderCode),
+                    gameSaves ?? {},
+                  )}
                   title={game.title}
                   tabIndex={0}
                   className="h-full w-full border-0 bg-black outline-none"
@@ -2300,6 +2438,28 @@ function GamePlayer({
               onClose={() => setCommentsOpen(false)}
               onCommented={onComment}
             />
+          </div>
+        )}
+
+        {scoresOpen && (
+          <div
+            className="animate-slide-up absolute bottom-4 right-0 top-4 z-20 w-full max-w-sm overflow-hidden rounded-2xl border border-white/10 bg-[#0b1220] shadow-2xl sm:right-4 sm:border"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-white/[0.06] px-3 py-2">
+              <span className="text-[11px] text-slate-500">Refreshing after each new best</span>
+              <button
+                type="button"
+                onClick={() => setScoresOpen(false)}
+                aria-label="Close scores"
+                className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="h-[calc(100%-2.6rem)]">
+              <GameLeaderboard gameId={game.id} refreshKey={scoreVersion} />
+            </div>
           </div>
         )}
       </div>
