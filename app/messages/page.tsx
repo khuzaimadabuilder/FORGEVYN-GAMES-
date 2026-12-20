@@ -417,7 +417,7 @@ function Inbox({ userId }: { userId: string }) {
             )}
 
             {(chats.length > 0 || requests.length === 0) && (
-              <div className="overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.03]">
+              <div className="rounded-2xl border border-white/[0.08] bg-white/[0.03]">
                 {chats.length === 0 ? (
                   <div className="px-6 py-14 text-center">
                     <MessageCircle className="mx-auto h-10 w-10 text-slate-600" />
@@ -448,7 +448,7 @@ function Inbox({ userId }: { userId: string }) {
                       >
                         <Link
                           href={`/messages/${row.id}`}
-                          className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.04]"
+                          className="flex items-center gap-3 py-3.5 pl-4 pr-12 transition-colors hover:bg-white/[0.04]"
                         >
                           <span className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/10 bg-black/30 text-slate-500">
                             {row.avatarUrl ? (
