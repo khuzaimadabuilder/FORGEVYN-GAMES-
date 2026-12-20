@@ -65,7 +65,7 @@ export function MfaGate({
           Add an authenticator app in Settings → Security.
         </p>
         <Link
-          href="/settings#security"
+          href="/settings/security"
           className="mt-5 inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-accent px-5 text-sm font-semibold text-[#04120a] transition hover:brightness-110"
         >
           <ShieldCheck className="h-4 w-4" />
