@@ -47,7 +47,7 @@ import {
   getMessages,
   getMyConversationSettings,
   getOtherPeer,
-  getPeerLastRead,
+  getPeerLastSeen,
   getPinnedMessages,
   getPublicKey,
   pinMessage,
@@ -146,7 +146,7 @@ function ChatThread({
   const [searchOpen, setSearchOpen] = useState(false);
   const [showJump, setShowJump] = useState(false);
   const [peerTyping, setPeerTyping] = useState(false);
-  const [peerLastRead, setPeerLastRead] = useState<string | null>(null);
+  const [peerLastSeen, setPeerLastSeen] = useState<string | null>(null);
   const { showToast } = useToast();
   const [menuOpen, setMenuOpen] = useState(false);
   const [reportTarget, setReportTarget] = useState<SafetyReportTarget | null>(null);
@@ -181,11 +181,35 @@ function ChatThread({
   useDismissableMenu(menuOpen, () => setMenuOpen(false), headerMenuRef);
   useDismissableMenu(Boolean(openMessageMenu), () => setOpenMessageMenu(null), messageMenuRef);
 
+  const refreshPeerSeen = useCallback(async () => {
+    setPeerLastSeen(await getPeerLastSeen(conversationId));
+  }, [conversationId]);
+
   const markRead = useCallback(() => {
     void supabase
       .rpc("mark_conversation_read", { p_conversation_id: conversationId })
-      .then(() => window.dispatchEvent(new Event("forgevyn:unread")));
-  }, [conversationId]);
+      .then(() => {
+        window.dispatchEvent(new Event("forgevyn:unread"));
+        void refreshPeerSeen();
+      });
+  }, [conversationId, refreshPeerSeen]);
+
+  // Light poll while the thread is visible so "Seen" appears without a reload.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void refreshPeerSeen();
+    }, 15000);
+
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshPeerSeen();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [refreshPeerSeen]);
 
   const load = useCallback(async () => {
     if (!privateKey) return;
@@ -193,17 +217,17 @@ function ChatThread({
     setLoading(true);
     setError(null);
 
-    const [other, rows, state, lastRead] = await Promise.all([
+    const [other, rows, state, lastSeen] = await Promise.all([
       getOtherPeer(conversationId, userId),
       getMessages(conversationId),
       getConversationState(conversationId),
-      getPeerLastRead(conversationId, userId),
+      getPeerLastSeen(conversationId),
     ]);
 
     setPeer(other);
     setConversation(state);
     setMessages(rows);
-    setPeerLastRead(lastRead);
+    setPeerLastSeen(lastSeen);
     setPeerKeyMissing(false);
     markRead();
 
@@ -321,7 +345,11 @@ function ChatThread({
     if (atBottomRef.current) {
       bottomRef.current?.scrollIntoView({ block: "end" });
     }
-  }, [messages.length]);
+    // New messages may mean the peer just read ours.
+    queueMicrotask(() => {
+      void refreshPeerSeen();
+    });
+  }, [messages.length, refreshPeerSeen]);
 
   function handleListScroll() {
     const element = listRef.current;
@@ -1039,8 +1067,8 @@ function ChatThread({
                       )}
 
                       {message.id === lastOwnId &&
-                        peerLastRead &&
-                        new Date(peerLastRead).getTime() >=
+                        peerLastSeen &&
+                        new Date(peerLastSeen).getTime() >=
                           new Date(message.created_at).getTime() && (
                           <span className="mt-0.5 text-[10px] text-slate-500">
                             Seen

@@ -272,19 +272,19 @@ export async function getMessages(
   return data as MessageRow[];
 }
 
-export async function getPeerLastRead(
+/**
+ * Peer's last-seen time via peer_last_seen(), which returns null unless BOTH
+ * participants have read receipts enabled. Never leaks the raw read time.
+ */
+export async function getPeerLastSeen(
   conversationId: string,
-  userId: string,
 ): Promise<string | null> {
-  const { data, error } = await supabase
-    .from("conversation_participants")
-    .select("last_read_at")
-    .eq("conversation_id", conversationId)
-    .neq("user_id", userId)
-    .maybeSingle();
+  const { data, error } = await supabase.rpc("peer_last_seen", {
+    p_conversation_id: conversationId,
+  });
 
-  if (error || !data) return null;
-  return typeof data.last_read_at === "string" ? data.last_read_at : null;
+  if (error || data === null || data === undefined) return null;
+  return typeof data === "string" ? data : null;
 }
 
 export async function deleteMessage(id: string): Promise<string | null> {

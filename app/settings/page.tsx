@@ -6,11 +6,15 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  Eye,
+  EyeOff,
   Loader,
   LogOut,
   Lock,
   MessageCircle,
+  Monitor,
   ShieldBan,
+  Smartphone,
   Unlock,
   UserRound,
 } from "lucide-react";
@@ -22,10 +26,71 @@ import {
   listBlockedUsers,
   setAccountPrivacy,
   setMessageRequests,
+  setReadReceipts,
   unblockUser,
   type BlockedProfile,
   type ProfileRow,
 } from "@/lib/social/client";
+
+type ActiveSession = {
+  id: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+  userAgent: string | null;
+  ip: string | null;
+  isCurrent: boolean;
+};
+
+function describeDevice(userAgent: string | null): string {
+  if (!userAgent) return "Unknown device";
+
+  const browser = /Edg\//.test(userAgent)
+    ? "Edge"
+    : /OPR\//.test(userAgent)
+      ? "Opera"
+      : /Chrome\//.test(userAgent)
+        ? "Chrome"
+        : /Firefox\//.test(userAgent)
+          ? "Firefox"
+          : /Safari\//.test(userAgent)
+            ? "Safari"
+            : "Browser";
+
+  const os = /Android/.test(userAgent)
+    ? "Android"
+    : /iPhone|iPad|iPod/.test(userAgent)
+      ? "iOS"
+      : /Windows/.test(userAgent)
+        ? "Windows"
+        : /Mac OS X/.test(userAgent)
+          ? "macOS"
+          : /Linux/.test(userAgent)
+            ? "Linux"
+            : "";
+
+  return os ? `${browser} on ${os}` : browser;
+}
+
+function formatSessionTime(value: string | null): string {
+  if (!value) return "Unknown";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Unknown";
+
+  const diff = Date.now() - date.getTime();
+  const minutes = Math.floor(diff / 60000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 7) return `${days}d ago`;
+
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(date);
+}
 
 export default function SettingsPage() {
   const { user, loading, openAuthModal, signOut } = useAuth();
@@ -37,6 +102,11 @@ export default function SettingsPage() {
   const [blockedFilter, setBlockedFilter] = useState("");
   const [busy, setBusy] = useState(false);
   const [messageBusy, setMessageBusy] = useState(false);
+  const [receiptsBusy, setReceiptsBusy] = useState(false);
+  const [sessions, setSessions] = useState<ActiveSession[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [sessionsBusy, setSessionsBusy] = useState(false);
   const [unblocking, setUnblocking] = useState<string | null>(null);
   const [dangerBusy, setDangerBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -58,6 +128,49 @@ export default function SettingsPage() {
       void load();
     });
   }, [load]);
+
+  const loadSessions = useCallback(async () => {
+    setSessionsLoading(true);
+    setSessionsError(null);
+
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        setSessionsError("Sign in again to see your active sessions.");
+        return;
+      }
+
+      const response = await fetch("/api/account/sessions", {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        cache: "no-store",
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        sessions?: ActiveSession[];
+        error?: string;
+      } | null;
+
+      if (!response.ok) {
+        setSessionsError(payload?.error ?? "Could not load your active sessions.");
+        return;
+      }
+
+      setSessions(payload?.sessions ?? []);
+    } catch {
+      setSessionsError("Could not load your active sessions right now.");
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    queueMicrotask(() => {
+      void loadSessions();
+    });
+  }, [user, loadSessions]);
 
   if (loading) {
     return (
@@ -146,6 +259,48 @@ export default function SettingsPage() {
       next ? "Message requests are on." : "Message requests are off.",
       "success",
     );
+  }
+
+  async function toggleReadReceipts() {
+    if (!profile || receiptsBusy) return;
+
+    const next = !profile.read_receipts_enabled;
+    setReceiptsBusy(true);
+    setError(null);
+    setProfile({ ...profile, read_receipts_enabled: next });
+
+    const updateError = await setReadReceipts(user!.id, next);
+    setReceiptsBusy(false);
+
+    if (updateError) {
+      setProfile({ ...profile, read_receipts_enabled: !next });
+      setError(updateError);
+      return;
+    }
+
+    showToast(next ? "Read receipts are on." : "Read receipts are off.", "success");
+  }
+
+  async function signOutOtherDevices() {
+    if (
+      !await confirmDialog(
+        "Sign out of ForgeVyn on all other devices? This device stays signed in.",
+      )
+    ) {
+      return;
+    }
+
+    setSessionsBusy(true);
+    const { error: signOutError } = await supabase.auth.signOut({ scope: "others" });
+    setSessionsBusy(false);
+
+    if (signOutError) {
+      setSessionsError("Could not sign out the other devices. Try again.");
+      return;
+    }
+
+    showToast("Signed out of the other devices.", "success");
+    await loadSessions();
   }
 
   async function handleUnblock(id: string) {
@@ -357,6 +512,125 @@ export default function SettingsPage() {
                 profile?.message_requests_enabled ? "left-6" : "left-1"
               }`}
             />
+          </button>
+        </div>
+      </section>
+
+      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+              {profile?.read_receipts_enabled !== false ? (
+                <Eye className="h-4 w-4 text-accent" />
+              ) : (
+                <EyeOff className="h-4 w-4 text-slate-400" />
+              )}
+              Read receipts
+            </h2>
+            <p className="mt-1 max-w-md text-xs leading-5 text-slate-500">
+              When off, you won&apos;t see when others read your messages, and
+              they won&apos;t see when you read theirs.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={profile?.read_receipts_enabled !== false}
+            aria-label="Read receipts"
+            onClick={() => void toggleReadReceipts()}
+            disabled={!profile || receiptsBusy}
+            className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+              profile?.read_receipts_enabled !== false ? "bg-accent" : "bg-white/15"
+            }`}
+          >
+            <span
+              className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${
+                profile?.read_receipts_enabled !== false ? "left-6" : "left-1"
+              }`}
+            />
+          </button>
+        </div>
+      </section>
+
+      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+              <Monitor className="h-4 w-4 text-accent" />
+              Active sessions
+            </h2>
+            <p className="mt-1 max-w-md text-xs leading-5 text-slate-500">
+              Devices signed in to your ForgeVyn account.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void loadSessions()}
+            disabled={sessionsLoading}
+            className="shrink-0 rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:text-accent disabled:opacity-50"
+          >
+            {sessionsLoading ? "Loading…" : "Refresh"}
+          </button>
+        </div>
+
+        {sessionsError && (
+          <p className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+            {sessionsError}
+          </p>
+        )}
+
+        {sessionsLoading ? (
+          <div className="mt-4 space-y-2">
+            {Array.from({ length: 2 }, (_, index) => (
+              <div key={index} className="skeleton-shimmer h-14 rounded-xl" />
+            ))}
+          </div>
+        ) : sessions.length === 0 ? (
+          <p className="mt-4 text-sm text-slate-500">
+            No active sessions were found.
+          </p>
+        ) : (
+          <ul className="mt-4 divide-y divide-white/[0.06]">
+            {sessions.map((item) => (
+              <li key={item.id} className="flex items-center gap-3 py-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-black/30 text-slate-400">
+                  {/Mobi|Android|iPhone|iPad/i.test(item.userAgent ?? "") ? (
+                    <Smartphone className="h-4 w-4" />
+                  ) : (
+                    <Monitor className="h-4 w-4" />
+                  )}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-1.5">
+                    <span className="truncate text-sm font-medium text-white">
+                      {describeDevice(item.userAgent)}
+                    </span>
+                    {item.isCurrent && (
+                      <span className="rounded-full border border-accent/30 bg-accent/10 px-2 py-0.5 text-[10px] font-semibold text-accent">
+                        This device
+                      </span>
+                    )}
+                  </span>
+                  <span className="mt-0.5 block truncate text-xs text-slate-500">
+                    Last active {formatSessionTime(item.updatedAt ?? item.createdAt)}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => void signOutOtherDevices()}
+            disabled={sessionsBusy}
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3.5 text-sm font-medium text-slate-200 transition-colors hover:text-accent disabled:opacity-50"
+          >
+            <LogOut className="h-4 w-4" />
+            {sessionsBusy ? "Signing out…" : "Sign out other devices"}
           </button>
         </div>
       </section>

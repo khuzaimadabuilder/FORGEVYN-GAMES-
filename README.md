@@ -196,6 +196,13 @@ The same migration adds `conversation_participants.pinned_at/muted_at`, `message
 
 Reply quotes are stored as `reply_to_id`; Edit, Forward and Copy decrypt in the browser and re-encrypt for the destination using ECDH. Only ciphertext reaches Supabase. "Delete from me" hides a bubble locally for one user; "Take it back" deletes it for everyone. Pending message requests create an in-app `message_request` notification (no email) via a deferred trigger, linked to `/messages/<conversationId>`.
 
+### Read receipts and active sessions
+
+Run `supabase/read-receipts-sessions.sql` (also appended to `supabase/schema.sql`).
+
+- Read receipts are on by default. Turning them off is mutual: `peer_last_seen()` returns null unless both participants have receipts enabled, so neither side ever sees a read time. `last_read_at` still powers unread counts; `last_seen_at` is the receipt timestamp and is only written when receipts are on. The thread refreshes the peer's seen time on new messages and every 15 seconds while visible.
+- Active sessions come from `/api/account/sessions`, which verifies the caller's token and reads only that user's rows via the security-definer `my_active_sessions()` RPC (`auth.sessions` is never exposed). Settings lists device/browser, last active, and marks the current device; "Sign out other devices" uses `signOut({ scope: 'others' })`. The admin SDK in this repo has no session-revoke API, so per-row revoke is not offered.
+
 Database setup is idempotent:
 
 ```bash

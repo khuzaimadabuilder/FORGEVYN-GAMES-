@@ -9,6 +9,7 @@ export type ProfileRow = {
   avatar_url: string | null;
   is_private: boolean;
   message_requests_enabled: boolean;
+  read_receipts_enabled: boolean;
   created_at: string;
 };
 
@@ -22,7 +23,7 @@ export type SocialState = {
 };
 
 const PROFILE_SELECT =
-  "id, username, display_name, bio, avatar_url, is_private, message_requests_enabled, created_at";
+  "id, username, display_name, bio, avatar_url, is_private, message_requests_enabled, read_receipts_enabled, created_at";
 
 function normalizeProfile(row: Record<string, unknown>): ProfileRow {
   return {
@@ -36,6 +37,7 @@ function normalizeProfile(row: Record<string, unknown>): ProfileRow {
     avatar_url: typeof row.avatar_url === "string" ? row.avatar_url : null,
     is_private: Boolean(row.is_private),
     message_requests_enabled: Boolean(row.message_requests_enabled),
+    read_receipts_enabled: row.read_receipts_enabled !== false,
     created_at: String(row.created_at),
   };
 }
@@ -171,6 +173,18 @@ export async function setMessageRequests(
   const { error } = await supabase
     .from("profiles")
     .update({ message_requests_enabled: enabled })
+    .eq("id", userId);
+
+  return error?.message ?? null;
+}
+
+export async function setReadReceipts(
+  userId: string,
+  enabled: boolean,
+): Promise<string | null> {
+  const { error } = await supabase
+    .from("profiles")
+    .update({ read_receipts_enabled: enabled })
     .eq("id", userId);
 
   return error?.message ?? null;
