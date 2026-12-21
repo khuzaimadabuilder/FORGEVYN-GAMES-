@@ -62,7 +62,17 @@ export async function POST(request: Request) {
   }
 
   const body = (await request.json().catch(() => null)) as
-    | { type?: unknown; table?: unknown; record?: unknown; test?: unknown }
+    | {
+        type?: unknown;
+        table?: unknown;
+        record?: unknown;
+        test?: unknown;
+        kind?: unknown;
+        conversationId?: unknown;
+        senderId?: unknown;
+        recipientIds?: unknown;
+        preview?: unknown;
+      }
     | null;
 
   if (!body) return Response.json({ error: "Invalid request." }, { status: 400 });
@@ -81,6 +91,26 @@ export async function POST(request: Request) {
     : Boolean(serviceKey && token === serviceKey);
 
   if (isWebhookCall) {
+    // New direct message from the pg_net trigger on public.messages.
+    if (str(body.kind, 40) === "new_message") {
+      const conversationId = str(body.conversationId, 80);
+      const senderId = str(body.senderId, 80);
+      const recipientIds = Array.isArray(body.recipientIds)
+        ? body.recipientIds
+            .filter((id): id is string => typeof id === "string" && id.length > 0)
+            .slice(0, 50)
+        : [];
+
+      if (!conversationId || !senderId || recipientIds.length === 0) {
+        return Response.json(
+          { error: "Missing message push fields." },
+          { status: 400 },
+        );
+      }
+
+      return sendNewMessage({ conversationId, senderId, recipientIds });
+    }
+
     const record = (
       body.record && typeof body.record === "object" ? body.record : body
     ) as NotificationRecord;
@@ -143,50 +173,131 @@ export async function POST(request: Request) {
   });
 }
 
-async function sendToUser(
+type DeliveryCounts = { sent: number; expired: number; failed: number };
+
+function unconfigured(): Response {
+  return Response.json(
+    {
+      error:
+        "Push is not configured on the server. Set VAPID_PRIVATE_KEY and SUPABASE_SERVICE_ROLE_KEY.",
+    },
+    { status: 500 },
+  );
+}
+
+async function deliverToUser(
   userId: string,
   message: PushMessage,
-): Promise<Response> {
-  if (!hasAdminCredentials() || !pushConfigured()) {
-    return Response.json(
-      {
-        error:
-          "Push is not configured on the server. Set VAPID_PRIVATE_KEY and SUPABASE_SERVICE_ROLE_KEY.",
-      },
-      { status: 500 },
-    );
-  }
-
+): Promise<DeliveryCounts> {
   const admin = getAdminSupabase();
-  const { data: subscriptions, error } = await admin
+  const { data: subscriptions } = await admin
     .from("push_subscriptions")
     .select("endpoint, p256dh, auth")
     .eq("user_id", userId);
 
-  if (error) {
-    return Response.json(
-      { error: "Could not load push subscriptions." },
-      { status: 500 },
-    );
-  }
-
-  let sent = 0;
-  let expired = 0;
-  let failed = 0;
+  const counts: DeliveryCounts = { sent: 0, expired: 0, failed: 0 };
 
   for (const subscription of subscriptions ?? []) {
     const result = await sendWebPush(subscription, message);
 
-    if (result === "sent") sent += 1;
+    if (result === "sent") counts.sent += 1;
     else if (result === "expired") {
-      expired += 1;
+      counts.expired += 1;
       // Expired endpoints are useless; remove them so they stop being retried.
       await admin
         .from("push_subscriptions")
         .delete()
         .eq("endpoint", subscription.endpoint);
-    } else failed += 1;
+    } else counts.failed += 1;
   }
 
-  return Response.json({ ok: true, sent, expired, failed });
+  return counts;
+}
+
+async function sendToUser(
+  userId: string,
+  message: PushMessage,
+): Promise<Response> {
+  if (!hasAdminCredentials() || !pushConfigured()) return unconfigured();
+
+  const counts = await deliverToUser(userId, message);
+  return Response.json({ ok: true, ...counts });
+}
+
+/**
+ * Fan out a generic "New message" push to the conversation participants.
+ * Skips the sender, anyone who turned message pushes off, and anyone who was
+ * active in the last 60 seconds. The payload never contains message text.
+ */
+async function sendNewMessage(input: {
+  conversationId: string;
+  senderId: string;
+  recipientIds: string[];
+}): Promise<Response> {
+  if (!hasAdminCredentials() || !pushConfigured()) return unconfigured();
+
+  const admin = getAdminSupabase();
+  const targets = [...new Set(input.recipientIds)].filter(
+    (id) => id !== input.senderId,
+  );
+
+  if (targets.length === 0) {
+    return Response.json({ ok: true, sent: 0, expired: 0, failed: 0, skipped: 0 });
+  }
+
+  const [{ data: sender }, { data: preferences }, { data: presence }] =
+    await Promise.all([
+      admin.from("profiles").select("username").eq("id", input.senderId).maybeSingle(),
+      admin
+        .from("profiles")
+        .select("id, push_message_notifications")
+        .in("id", targets),
+      admin
+        .from("conversation_participants")
+        .select("user_id, last_seen_at")
+        .eq("conversation_id", input.conversationId)
+        .in("user_id", targets),
+    ]);
+
+  const wantsPush = new Map(
+    (preferences ?? []).map((row) => [
+      row.id as string,
+      row.push_message_notifications !== false,
+    ]),
+  );
+
+  const cutoff = Date.now() - 60 * 1000;
+  const recentlySeen = new Set(
+    (presence ?? [])
+      .filter(
+        (row) =>
+          typeof row.last_seen_at === "string" &&
+          Date.parse(row.last_seen_at) > cutoff,
+      )
+      .map((row) => row.user_id as string),
+  );
+
+  const senderName = sender?.username ?? "Someone";
+  const message: PushMessage = {
+    title: "New message",
+    body: `@${senderName} sent you a message`,
+    url: `/messages/${input.conversationId}`,
+    tag: `dm:${input.conversationId}`,
+  };
+
+  const totals = { sent: 0, expired: 0, failed: 0, skipped: 0 };
+
+  for (const userId of targets) {
+    if (!wantsPush.get(userId) || recentlySeen.has(userId)) {
+      totals.skipped += 1;
+      continue;
+    }
+
+    const counts = await deliverToUser(userId, message);
+    totals.sent += counts.sent;
+    totals.expired += counts.expired;
+    totals.failed += counts.failed;
+  }
+
+  return Response.json({ ok: true, ...totals });
 }

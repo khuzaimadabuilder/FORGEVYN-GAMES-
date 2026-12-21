@@ -228,6 +228,8 @@ Run `supabase/web-push.sql` (also appended to `supabase/schema.sql`).
 - `POST /api/push/send` encrypts and delivers pushes (VAPID ES256 JWT + RFC 8291 aes128gcm, all with Web Crypto) for `message_request`, `message_accepted`, `game_like` and `moderation_warning` notifications, deleting endpoints that return 404/410. A signed-in user can call it to test their own device.
 - Server env: `VAPID_PRIVATE_KEY` (Cloudflare secret), `PUSH_DISPATCH_SECRET` (header shared with the database webhook). Public key/subject live in `lib/push/config.ts`.
 - To deliver while the app is closed, configure a Supabase Database Webhook: table `public.notifications`, event INSERT, URL `https://forgevyn.com/api/push/send`, header `x-push-secret: <PUSH_DISPATCH_SECRET>`.
+- **New direct messages** (`supabase/push-messages.sql`): a pg_net trigger on `messages` INSERT posts `{kind:'new_message', conversationId, senderId, recipientIds, preview}` (preview is only `@username`, never message text). The route sends "New message" / "@sender sent you a message" to each recipient's devices, skipping the sender, pending requests, anyone with `profiles.push_message_notifications` off, and anyone active in the last 60 seconds. Expired endpoints are deleted.
+- One-time setup for the message trigger: `select vault.create_secret('<PUSH_DISPATCH_SECRET>', 'push_dispatch_secret');` and ensure the `pg_net` extension is enabled. The trigger silently does nothing if either is missing, and a push failure never blocks sending a message.
 
 Database setup is idempotent:
 

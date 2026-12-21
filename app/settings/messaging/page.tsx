@@ -9,6 +9,7 @@ import { useSettingsProfile } from "@/components/settings/use-settings-profile";
 import {
   setEmailPreferences,
   setMessageRequests,
+  setPushMessageNotifications,
   setReadReceipts,
 } from "@/lib/social/client";
 import {
@@ -28,6 +29,7 @@ export default function MessagingSettingsPage() {
   const [emailBusy, setEmailBusy] = useState<string | null>(null);
   const [pushStatus, setPushStatus] = useState<PushStatus>("default");
   const [pushBusy, setPushBusy] = useState(false);
+  const [messagePushBusy, setMessagePushBusy] = useState(false);
 
   useEffect(() => {
     queueMicrotask(async () => {
@@ -54,6 +56,29 @@ export default function MessagingSettingsPage() {
 
     showToast(
       subscribed ? "Notifications are off." : "Notifications are on.",
+      "success",
+    );
+  }
+
+  async function toggleMessagePush() {
+    if (!profile || !user || messagePushBusy) return;
+
+    const next = !profile.push_message_notifications;
+    setMessagePushBusy(true);
+    setError(null);
+    setProfile({ ...profile, push_message_notifications: next });
+
+    const updateError = await setPushMessageNotifications(user.id, next);
+    setMessagePushBusy(false);
+
+    if (updateError) {
+      setProfile({ ...profile, push_message_notifications: !next });
+      setError(updateError);
+      return;
+    }
+
+    showToast(
+      next ? "Message notifications are on." : "Message notifications are off.",
       "success",
     );
   }
@@ -252,6 +277,16 @@ export default function MessagingSettingsPage() {
           </button>
         )}
       </section>
+
+      <ToggleCard
+        icon={<MessageCircle className="h-4 w-4 text-accent" />}
+        title="New message notifications"
+        description="Push alerts for new direct messages. Message requests, accepted chats, likes and moderation notices are sent separately."
+        checked={profile?.push_message_notifications !== false}
+        disabled={!profile || messagePushBusy}
+        onToggle={() => void toggleMessagePush()}
+        ariaLabel="New message notifications"
+      />
 
       <h2 className="mt-6 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
         Email notifications
