@@ -7,8 +7,13 @@
     "required": [
       "RESEND_API_KEY",
       "RESEND_FROM_EMAIL",
-      "SUPABASE_SECRET_KEY"
+      "SUPABASE_SECRET_KEY",
+      "VAPID_PRIVATE_KEY"
     ]
+  },
+  "vars": {
+    "VAPID_SUBJECT": "mailto:support@forgevyn.com",
+    "NEXT_PUBLIC_VAPID_PUBLIC_KEY": "BKtTvZS7qP8BXZhjHjQ47GYBl2HFL8gy1g2xcV-XbFZliZv3ABzs_LqgB4h_16AEUI8dZiMfZuzdRNUE-WeOLsQ"
   },
   "main": "vinext/server/fetch-handler",
   "assets": {
