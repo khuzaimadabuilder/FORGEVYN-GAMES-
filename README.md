@@ -219,6 +219,16 @@ Run `supabase/categories-email-analytics.sql` (also appended to `supabase/schema
 - **Email preferences**: `profiles.email_moderation_notices` and `profiles.email_ban_notices` (both default on) are toggled in Settings → Messaging. Every Resend email path (moderation warn, ban and user-report actions) checks the recipient's preference first; in-app notifications are always sent.
 - **Analytics**: Studio → Analytics shows per-game plays, active minutes, likes and saves from `game_play_stats` and `games`, with totals, loading/empty/error states.
 
+### Web push notifications
+
+Run `supabase/web-push.sql` (also appended to `supabase/schema.sql`).
+
+- `push_subscriptions` stores each device (owner-only RLS). Settings → Messaging has the enable/disable toggle (`Notification.requestPermission` + `pushManager.subscribe` with the VAPID public key) and a local test notification.
+- `public/sw.js` handles `push` and `notificationclick` (opens the relevant chat, game or notification page).
+- `POST /api/push/send` encrypts and delivers pushes (VAPID ES256 JWT + RFC 8291 aes128gcm, all with Web Crypto) for `message_request`, `message_accepted`, `game_like` and `moderation_warning` notifications, deleting endpoints that return 404/410. A signed-in user can call it to test their own device.
+- Server env: `VAPID_PRIVATE_KEY` (Cloudflare secret), `PUSH_DISPATCH_SECRET` (header shared with the database webhook). Public key/subject live in `lib/push/config.ts`.
+- To deliver while the app is closed, configure a Supabase Database Webhook: table `public.notifications`, event INSERT, URL `https://forgevyn.com/api/push/send`, header `x-push-secret: <PUSH_DISPATCH_SECRET>`.
+
 Database setup is idempotent:
 
 ```bash

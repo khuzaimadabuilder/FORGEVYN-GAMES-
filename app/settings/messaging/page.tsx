@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { Eye, EyeOff, Mail, MessageCircle } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Bell, BellOff, Eye, EyeOff, Mail, MessageCircle } from "lucide-react";
 import { useToast } from "@/components/toast";
 import { SettingsShell } from "@/components/settings/settings-shell";
 import { ToggleCard } from "@/components/settings/toggle-card";
@@ -11,6 +11,14 @@ import {
   setMessageRequests,
   setReadReceipts,
 } from "@/lib/social/client";
+import {
+  disablePush,
+  enablePush,
+  getPushStatus,
+  pushSupported,
+  showLocalNotification,
+  type PushStatus,
+} from "@/lib/push/client";
 
 export default function MessagingSettingsPage() {
   const { user, profile, setProfile, error, setError } = useSettingsProfile();
@@ -18,6 +26,43 @@ export default function MessagingSettingsPage() {
   const [messageBusy, setMessageBusy] = useState(false);
   const [receiptsBusy, setReceiptsBusy] = useState(false);
   const [emailBusy, setEmailBusy] = useState<string | null>(null);
+  const [pushStatus, setPushStatus] = useState<PushStatus>("default");
+  const [pushBusy, setPushBusy] = useState(false);
+
+  useEffect(() => {
+    queueMicrotask(async () => {
+      setPushStatus(await getPushStatus());
+    });
+  }, []);
+
+  async function togglePush() {
+    if (!user || pushBusy) return;
+
+    setPushBusy(true);
+    const subscribed = pushStatus === "subscribed";
+    const result = subscribed
+      ? await disablePush(user.id)
+      : await enablePush(user.id);
+
+    setPushStatus(await getPushStatus());
+    setPushBusy(false);
+
+    if (result) {
+      showToast(result, "error");
+      return;
+    }
+
+    showToast(
+      subscribed ? "Notifications are off." : "Notifications are on.",
+      "success",
+    );
+  }
+
+  async function testNotification() {
+    const result = await showLocalNotification();
+    if (result) showToast(result, "error");
+    else showToast("Test notification sent.", "success");
+  }
 
   async function toggleEmail(kind: "moderation" | "bans") {
     if (!profile || !user || emailBusy) return;
@@ -143,6 +188,70 @@ export default function MessagingSettingsPage() {
         onToggle={() => void toggleReadReceipts()}
         ariaLabel="Read receipts"
       />
+
+      <h2 className="mt-6 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
+        Notifications
+      </h2>
+
+      <section className="mt-4 rounded-2xl border border-white/[0.08] bg-white/[0.03] p-5">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+              {pushStatus === "subscribed" ? (
+                <Bell className="h-4 w-4 text-accent" />
+              ) : (
+                <BellOff className="h-4 w-4 text-slate-400" />
+              )}
+              Push notifications
+            </h2>
+            <p className="mt-1 max-w-md text-xs leading-5 text-slate-500">
+              Get notified on this device for message requests, accepted chats,
+              likes and moderation updates.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={pushStatus === "subscribed"}
+            aria-label="Push notifications"
+            onClick={() => void togglePush()}
+            disabled={!pushSupported() || pushBusy || pushStatus === "unsupported" || pushStatus === "denied"}
+            className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-50 ${
+              pushStatus === "subscribed" ? "bg-accent" : "bg-white/15"
+            }`}
+          >
+            <span
+              className={`absolute top-1 h-5 w-5 rounded-full bg-white transition-all ${
+                pushStatus === "subscribed" ? "left-6" : "left-1"
+              }`}
+            />
+          </button>
+        </div>
+
+        {pushStatus === "unsupported" && (
+          <p className="mt-3 text-xs text-slate-500">
+            This browser doesn&apos;t support push notifications.
+          </p>
+        )}
+        {pushStatus === "denied" && (
+          <p className="mt-3 text-xs text-amber-300">
+            Notifications are blocked for ForgeVyn. Allow them in your browser
+            settings, then try again.
+          </p>
+        )}
+
+        {pushStatus === "subscribed" && (
+          <button
+            type="button"
+            onClick={() => void testNotification()}
+            className="mt-3 inline-flex h-9 items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-3 text-xs font-medium text-slate-200 transition-colors hover:text-accent"
+          >
+            <Bell className="h-3.5 w-3.5" />
+            Send test notification
+          </button>
+        )}
+      </section>
 
       <h2 className="mt-6 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
         Email notifications
