@@ -19,8 +19,7 @@ self.addEventListener("push", (event) => {
     data = { body: event.data ? event.data.text() : "" };
   }
 
-  // Only ForgeVyn push payloads carry a relative target URL. Anything else
-  // belongs to the Monetag ad worker imported at the bottom of this file.
+  // Only ForgeVyn push payloads carry a relative target URL.
   if (typeof data.url !== "string" || !data.url.startsWith("/")) return;
 
   const title = data.title || "ForgeVyn";
@@ -38,7 +37,6 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   const path = event.notification.data && event.notification.data.url;
 
-  // External / ad notifications are handled by Monetag's worker.
   if (typeof path !== "string" || !path.startsWith("/")) return;
 
   event.notification.close();
@@ -59,12 +57,3 @@ self.addEventListener("notificationclick", (event) => {
   );
 });
 
-// Monetag ad service worker (zone 12546312). Guarded so a network failure can
-// never break ForgeVyn push notifications.
-try {
-  self.options = { domain: "5gvci.com", zoneId: 12546312 };
-  self.lary = "";
-  importScripts("https://5gvci.com/act/files/service-worker.min.js?r=sw");
-} catch {
-  // Ads unavailable; ForgeVyn notifications still work.
-}

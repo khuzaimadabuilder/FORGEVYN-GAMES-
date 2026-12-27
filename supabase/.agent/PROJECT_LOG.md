@@ -47,6 +47,7 @@
 | `scripts/` | Maintenance scripts (`generate-brand.mjs`, `compress-existing-thumbnails.mjs`). |
 | `supabase/` | `schema.sql` (canonical combined schema) + individual one-time `.sql` patches + hidden `.agent/PROJECT_LOG.md` (this file). |
 | `games/seeds/` | Local source copies of MCP-deployed seed games (`batch-1/`, `batch-2/`); not served by Next.js. See `games/seeds/README.md`. |
+| `games/ads/` | Monetag's raw zone service worker (`monetag-sw.js`) kept for future ad-card work; not active. See `games/ads/README.md`. |
 | Root config | `package.json`, `package-lock.json`, `next.config.ts`, `vite.config.ts`, `wrangler.jsonc`, `tsconfig.json`, `postcss.config.mjs`, `eslint.config.mjs`, `.env.production` (public Supabase config for CI only), `README.md`, `AGENTS.md`, `.gitignore`. |
 
 **Do not move `app/`, `components/`, `lib/`, `public/`, or `supabase/*.sql`** without updating the many runtime error strings and documentation comments that reference `supabase/<file>.sql`.
@@ -63,7 +64,7 @@
 | **Cloudflare Web Analytics** | Enabled automatically at the Cloudflare edge for `forgevyn.com` | Cookieless visit stats; no code snippet needed. |
 | **Resend** | `wrangler.jsonc` (`RESEND_API_KEY`, `RESEND_FROM_EMAIL`), `/api/moderation/{warn,ban,user}` (`https://api.resend.com/emails`) | **Moderation-only** emails (warnings & bans), gated by `profiles.email_moderation_notices` / `email_ban_notices`; `support@forgevyn.com` forwards to `forgevyn@gmail.com`. |
 | **Web Push / VAPID** | `public/sw.js`, `lib/push/*`, `app/api/push/send/route.ts`, `wrangler.jsonc` (`VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, `NEXT_PUBLIC_VAPID_PUBLIC_KEY`) | Browser notifications for requests, accepted chats, likes, moderation, and every new DM. |
-| **Monetag** | `public/sw.js` (`importScripts` of `https://5gvci.com/act/files/service-worker.min.js?r=sw`, `domain: "5gvci.com"`, `zoneId: 12546312`), host ad hooks in `app/page.tsx` and `lib/mcp/spec.ts` | Zone service worker merged with ForgeVyn push worker; ad revenue UI/SQL is **paused** pending owner review. |
+| **Monetag** | Raw zone worker saved at `games/ads/monetag-sw.js` (zone `12546312`, `5gvci.com`), **not** merged into `public/sw.js`; host ad hooks in `app/page.tsx` and `lib/mcp/spec.ts` | Zone worker kept as a reference asset for future ad cards, but currently inactive because merging it sent "LUXURY BONUS UNLOCKED" push ads to ForgeVyn notification subscribers. Ad revenue UI/SQL is **paused** pending owner review. |
 | **Google Fonts / `next/og`** | `app/layout.tsx`, `app/g/[id]/opengraph-image.tsx` | Geist fonts; dynamic OpenGraph share images. |
 | **Gemini / Connected Apps & AI MCP clients** | `app/.well-known/**`, `app/oauth/authorize/page.tsx`, `app/api/oauth/**`, `app/api/mcp/route.ts` | OAuth 2.1 + PKCE clients of the remote MCP server. |
 
@@ -155,7 +156,7 @@ Canonical combined schema: **`supabase/schema.sql`** (25+ numbered sections, saf
 
 ### Layer 11 — Web push notifications
 
-- **Service worker** — `public/sw.js` handles ForgeVyn `push` / `notificationclick` (only relative internal URLs) and imports Monetag's ad worker in a guarded `try/catch` (zone `12546312`); our handlers ignore non-ForgeVyn payloads so ad notifications are left to Monetag's worker. Service: Web Push + Monetag.
+- **Service worker** — `public/sw.js` handles only ForgeVyn `push` / `notificationclick` (only relative internal URLs); all other push payloads are ignored. Service: Web Push.
 - **VAPID & payload encryption** — RFC 8292 ES256 JWT signing and RFC 8291 `aes128gcm` encryption with Web Crypto (Worker-compatible). Code: `lib/push/{config,encrypt,vapid,server,client}.ts`. Service: Web Push endpoints; `VAPID_PRIVATE_KEY` in Cloudflare Worker.
 - **Push dispatcher** — `POST /api/push/send` handles Supabase Database Webhook (`notifications` INSERT), `pg_net` new-message fan-out, and signed-in device test; sends generic "New message" / "@sender sent you a message" (never plaintext), skips sender, pending requests, `push_message_notifications = false`, and participants active in the last 60 seconds; deletes 404/410 endpoints. Code: `app/api/push/send/route.ts`, `app/settings/messaging/page.tsx`. Services: Supabase + Web Push + `x-push-secret`.
 - **Database triggers** — `push_subscriptions` (owner-only RLS), `notify_message_request_accepted()`, `notify_new_message_push()` on `messages` INSERT reading `PUSH_DISPATCH_SECRET` from Supabase Vault (`push_dispatch_secret`) and calling `net.http_post` to `https://forgevyn.com/api/push/send`; `profiles.push_message_notifications` default `true`. Code: `supabase/web-push.sql`, `supabase/push-messages.sql`. Services: Supabase Vault, `pg_net`, Database Webhook, Cloudflare Worker.
@@ -175,8 +176,8 @@ Canonical combined schema: **`supabase/schema.sql`** (25+ numbered sections, saf
 
 ### Layer 14 — Ads / Monetag (current state, PAUSED)
 
-- Merged Monetag zone service worker into `public/sw.js` with ForgeVyn push guards; delegate zone status to be confirmed in Monetag dashboard.
-- Rewarded-ad host bridge and `record_ad_hook_event()` exist in `app/page.tsx` / `supabase/studio-library-earnings.sql`, and a Monetag push worker is present, but **the 7th-card ad slot, country pricing, revenue split, and tax/payout system are NOT implemented**.
+- Monetag zone service worker was merged into `public/sw.js` on 2026-12-25 and **unmerged on 2026-12-27** after it sent "LUXURY BONUS UNLOCKED" push-ad spam to ForgeVyn subscribers. The exact file is preserved at `games/ads/monetag-sw.js` for the future ad-card work, but must stay separate from `public/sw.js` unless the owner explicitly approves a merge.
+- Rewarded-ad host bridge and `record_ad_hook_event()` exist in `app/page.tsx` / `supabase/studio-library-earnings.sql`, but **the 7th-card ad slot, country pricing, revenue split, and tax/payout system are NOT implemented**.
 - Owner paused this work to assemble a multi-AI team and requested **no ad SQL be written or run** until a higher model drafts it and the owner reviews it. See README and owner's notes for the agreed strategy (35% platform / 65% playtime-weighted creator pool, 10s minimum active play, no payout for zero total playtime, manual payouts at start, $50 minimum, Pakistan FBR rules with per-country tax overrides).
 
 ---
@@ -186,7 +187,7 @@ Canonical combined schema: **`supabase/schema.sql`** (25+ numbered sections, saf
 - Supabase Free tier: **no** automatic backups / PITR / leaked-password protection; skip until Pro.
 - No chat image sharing (storage headroom); no PWA install prompt for now.
 - No ad banners anywhere; no AI tags; no 16:9 toggle; strict 9:16 only.
-- Monetag worker coexists with ForgeVyn push in `public/sw.js`; our push/click handlers only process relative `/…` URLs.
+- ForgeVyn push service worker only processes relative `/…` URLs; Monetag's worker is stored separately at `games/ads/monetag-sw.js` and is not imported or served.
 - Resend free tier reserved for moderation emails; message requests are in-app only.
 - Creator earning visibility: backend-only; unmonetized creators show **$0** until owner approval.
 - Tax/revenue-share rules are country-dependent (owner based in Pakistan); final rates must be confirmed by a Pakistani tax practitioner, not guessed by an AI.
@@ -206,6 +207,13 @@ Canonical combined schema: **`supabase/schema.sql`** (25+ numbered sections, saf
 ## 6. Change Log
 
 *Append new entries below. Keep older entries — this is the project's audit trail.*
+
+### 2026-12-27 — OpenCode (separate Monetag worker from ForgeVyn push)
+- **What changed:** Removed the Monetag zone service worker (`5gvci.com`, zone `12546312`) from `public/sw.js` after it sent "LUXURY BONUS UNLOCKED" push ads to ForgeVyn notification subscribers, and preserved the exact file at `games/ads/monetag-sw.js` (with `games/ads/README.md`) for the future ad-card integration. ForgeVyn's own message/notification pushes are unchanged and still work; `public/sw.js` ignores any payload without an internal relative `url`. Updated this log's service, push, and ad sections.
+- **Code location:** `public/sw.js`, `games/ads/monetag-sw.js`, `games/ads/README.md`, `supabase/.agent/PROJECT_LOG.md`.
+- **Services used:** Web Push / VAPID (ForgeVyn only); Monetag worker stored but inactive.
+- **Database / deploy:** no SQL; Cloudflare Worker deploy required so browsers receive the updated `/sw.js`.
+- **Verification:** `npm run lint`, `npm run build`, `npx tsc --noEmit` passed.
 
 ### 2026-12-25 — OpenCode (folder cleanup + hidden backend log)
 - **What changed:** Organized loose root seed game files into `games/seeds/batch-2/` and root `thumbnails/` into `games/seeds/batch-1/`; added `games/seeds/README.md`; removed 5 unused create-next-app SVG placeholders from `public/`; created this hidden backend project log; replaced the create-next-app boilerplate header in `README.md` with a ForgeVyn intro and pointer to this log. No application code, SQL, or deployment changed.
