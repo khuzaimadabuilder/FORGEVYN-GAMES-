@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { needsAssuranceStepUp } from "@/lib/auth-aal";
+import { sendModerationEmail } from "@/lib/email/moderation";
 
 /**
  * POST /api/moderation/ban
@@ -30,18 +31,6 @@ type BanGame = {
 type ProfileRow = {
   username: string;
 };
-
-function escapeHtml(value: string): string {
-  const replacements: Record<string, string> = {
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
-  };
-
-  return value.replace(/[&<>"']/g, (character) => replacements[character] ?? character);
-}
 
 function setupMessage(error: { code?: string }): string | null {
   if (
@@ -273,43 +262,13 @@ export async function POST(request: Request) {
   const notificationSent = !notificationError;
 
   const subject = `ForgeVyn moderation: ${game.title} was banned`.slice(0, 160);
-  const safeTitle = escapeHtml(game.title);
-  const safeUsername = escapeHtml(creatorUsername);
-  const safeReason = escapeHtml(reason);
-
-  const text = [
+  const emailParagraphs = [
     `Hi @${creatorUsername},`,
-    "",
     `Your game "${game.title}" was banned from the ForgeVyn public feed.`,
-    "",
     `Reason: ${reason}`,
-    "",
     "While banned, the game cannot be updated, republished, re-uploaded, unpublished or deleted.",
     "If you believe this was a mistake, contact ForgeVyn support.",
-    "",
-    "— ForgeVyn Moderation",
-  ].join("\n");
-
-  const html = `<!doctype html>
-<html>
-  <body style="margin:0;background:#060913;color:#e2e8f0;font-family:Arial,Helvetica,sans-serif;line-height:1.6">
-    <div style="max-width:560px;margin:0 auto;padding:32px 24px">
-      <div style="border:1px solid rgba(248,113,113,0.25);border-radius:18px;background:#0b1424;padding:24px">
-        <p style="margin:0 0 8px;color:#f87171;font-size:12px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase">ForgeVyn moderation</p>
-        <h1 style="margin:0 0 16px;color:#ffffff;font-size:22px">Your game was banned</h1>
-        <p style="margin:0 0 12px">Hi @${safeUsername},</p>
-        <p style="margin:0 0 12px">Your game <strong style="color:#ffffff">${safeTitle}</strong> was banned from the ForgeVyn public feed.</p>
-        <div style="margin:18px 0;border-left:3px solid #f87171;border-radius:0 10px 10px 0;background:rgba(248,113,113,0.08);padding:14px 16px">
-          <p style="margin:0 0 6px;color:#fca5a5;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.12em">Reason</p>
-          <p style="margin:0;white-space:normal">${safeReason}</p>
-        </div>
-        <p style="margin:0 0 12px">While banned, the game cannot be updated, republished, re-uploaded, unpublished or deleted.</p>
-        <p style="margin:0 0 12px">If you believe this was a mistake, contact ForgeVyn support.</p>
-        <p style="margin:24px 0 0;color:#94a3b8;font-size:13px">— ForgeVyn Moderation</p>
-      </div>
-    </div>
-  </body>
-</html>`;
+  ];
 
   let emailSent = false;
   let targetEmail: string | null = null;
@@ -349,33 +308,17 @@ export async function POST(request: Request) {
     if (!emailWarning) {
       emailWarning = "Game banned and notified in-app. Email is not configured.";
     }
-  } else {
-    const resendResponse = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: [targetEmail],
-        subject,
-        html,
-        text,
-      }),
+  } else if (targetEmail) {
+    const result = await sendModerationEmail({
+      to: targetEmail,
+      kind: "ban",
+      subject,
+      heading: "Your game was banned",
+      paragraphs: emailParagraphs,
+      dedupeKey: `${game.id}:${reportId}`,
     });
-
-    if (!resendResponse.ok) {
-      const providerError = (await resendResponse
-        .json()
-        .catch(() => null)) as { message?: string } | null;
-
-      emailWarning = providerError?.message
-        ? `Game banned and notified in-app. Email failed: ${providerError.message}`
-        : "Game banned and notified in-app. Email failed — check RESEND_FROM_EMAIL and your verified domain.";
-    } else {
-      emailSent = true;
-    }
+    emailSent = result.sent;
+    emailWarning = result.warning ?? null;
   }
 
   const { error: logError } = await supabase.from("moderation_actions").insert({

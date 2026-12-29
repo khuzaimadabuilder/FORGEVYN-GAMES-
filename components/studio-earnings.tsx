@@ -75,45 +75,42 @@ export function StudioEarnings() {
       setLoading(true);
       setError(null);
 
-      await supabase.rpc("settle_ad_revenue");
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData.session?.access_token;
 
-      const [profileResult, statsResult, ledgerResult] = await Promise.all([
-        supabase
-          .from("profiles")
-          .select("balance")
-          .eq("id", developerId)
-          .maybeSingle(),
-        supabase
-          .from("game_play_stats")
-          .select(
-            "game_id, plays, active_play_seconds, games!game_play_stats_game_id_fkey(title)",
-          )
-          .eq("creator_id", developerId)
-          .order("active_play_seconds", { ascending: false }),
-        supabase
-          .from("ad_revenue_ledger")
-          .select("id, kind, amount, formula, created_at")
-          .eq("creator_id", developerId)
-          .order("created_at", { ascending: false })
-          .limit(50),
-      ]);
+        if (!token) {
+          if (!cancelled) setError("Sign in again to load earnings.");
+          return;
+        }
 
-      if (cancelled) return;
+        // Read-only route. Legacy settle_ad_revenue() is intentionally NOT called.
+        const response = await fetch("/api/studio/earnings", {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const result = (await response.json().catch(() => null)) as
+          | {
+              balance?: unknown;
+              stats?: PlayStat[];
+              ledger?: LedgerRow[];
+              error?: string;
+            }
+          | null;
 
-      if (profileResult.error || statsResult.error || ledgerResult.error) {
-        setError(
-          profileResult.error?.message ??
-            statsResult.error?.message ??
-            ledgerResult.error?.message ??
-            "Could not load earnings.",
-        );
-      } else {
-        setBalance(num(profileResult.data?.balance));
-        setStats((statsResult.data ?? []) as PlayStat[]);
-        setLedger((ledgerResult.data ?? []) as LedgerRow[]);
+        if (cancelled) return;
+
+        if (!response.ok || !result) {
+          setError(result?.error ?? "Could not load earnings.");
+        } else {
+          setBalance(num(result.balance));
+          setStats(result.stats ?? []);
+          setLedger(result.ledger ?? []);
+        }
+      } catch {
+        if (!cancelled) setError("Could not load earnings. Try again.");
+      } finally {
+        if (!cancelled) setLoading(false);
       }
-
-      setLoading(false);
     }
 
     void load();
@@ -165,7 +162,8 @@ export function StudioEarnings() {
           <div>
             <h2 className="text-lg font-semibold text-white">Earnings</h2>
             <p className="mt-1 text-xs text-slate-400">
-              Revenue is calculated in Supabase SQL. The browser never writes balances or payouts.
+              Revenue is calculated server-side only. Payouts are subject to review,
+              and taxes will be applied later based on your country.
             </p>
           </div>
           <span
@@ -179,6 +177,12 @@ export function StudioEarnings() {
           >
             {status}
           </span>
+        </div>
+
+        <div className="mt-4 rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-xs text-amber-200">
+          Earnings settlement is paused while the new ad-point program is being
+          reviewed. Balances and previous ledger rows are read-only; nothing in
+          the app can credit your balance or submit point totals.
         </div>
 
         <div className="mt-5 grid gap-3 sm:grid-cols-3">
@@ -313,8 +317,8 @@ export function StudioEarnings() {
             Revenue ledger
           </div>
           <p className="mt-1 text-[11px] text-slate-500">
-            Backend-only rows. Feed cards pay 65% weighted by active play time;
-            revive/reward hooks pay 100% of the 65% creator share to that game.
+            Backend-only historical rows. Settlement is paused while the new
+            ad-point pool model is reviewed; no client action can credit balances.
           </p>
           {loading ? (
             <div className="mt-4 space-y-2">

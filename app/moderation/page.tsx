@@ -21,6 +21,7 @@ import {
 import { useAuth } from "@/components/auth-modal";
 import { MfaGate } from "@/components/mfa-gate";
 import { PendingMessageRequests } from "@/components/pending-message-requests";
+import { ModerationMonetizationPanel } from "@/components/moderation/monetization-panel";
 import { supabase } from "@/lib/supabase/client";
 
 type ReportStatus = "open" | "reviewing" | "resolved" | "dismissed";
@@ -113,6 +114,7 @@ type MessageReportRow = {
 };
 
 type ModerationSection = "games" | "users" | "messages";
+type ModerationWorkspace = "reports" | "monetization";
 
 const STATUS_LABELS: Record<ReportStatus, string> = {
   open: "Open",
@@ -181,6 +183,7 @@ export default function ModerationPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<ModerationFilter>("open");
   const [section, setSection] = useState<ModerationSection>("games");
+  const [workspace, setWorkspace] = useState<ModerationWorkspace>("reports");
   const [refreshToken, setRefreshToken] = useState(0);
 
   useEffect(() => {
@@ -493,8 +496,8 @@ export default function ModerationPage() {
               Moderation inbox
             </h1>
             <p className="mt-1 max-w-2xl text-sm text-slate-400">
-              Read reported games, ban them from the public feed, or send a
-              warning email to the developer.
+              Review reports and moderation actions, or manage monetization
+              applications, payouts and developer threads.
             </p>
           </div>
 
@@ -576,6 +579,42 @@ export default function ModerationPage() {
           </div>
         ) : (
           <MfaGate area="moderation">
+            <div className="mt-8 flex flex-wrap gap-2 border-b border-white/[0.08] pb-3">
+              <button
+                type="button"
+                onClick={() => setWorkspace("reports")}
+                aria-pressed={workspace === "reports"}
+                className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors ${
+                  workspace === "reports"
+                    ? "border-accent/50 bg-accent/10 text-accent"
+                    : "border-white/[0.08] bg-white/[0.03] text-slate-300 hover:border-white/20 hover:text-white"
+                }`}
+              >
+                <Inbox className="h-4 w-4" />
+                Reports
+                <span className="rounded-full bg-black/25 px-1.5 py-0.5 text-[10px]">
+                  {sectionCounts.games + sectionCounts.users + sectionCounts.messages}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setWorkspace("monetization")}
+                aria-pressed={workspace === "monetization"}
+                className={`flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition-colors ${
+                  workspace === "monetization"
+                    ? "border-accent/50 bg-accent/10 text-accent"
+                    : "border-white/[0.08] bg-white/[0.03] text-slate-300 hover:border-white/20 hover:text-white"
+                }`}
+              >
+                <Mail className="h-4 w-4" />
+                Monetization &amp; Payouts
+              </button>
+            </div>
+
+            {workspace === "monetization" ? (
+              <ModerationMonetizationPanel />
+            ) : (
+            <>
             <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               {stats.map((stat) => (
                 <div
@@ -699,6 +738,8 @@ export default function ModerationPage() {
                     />
                   ))}
               </div>
+            )}
+            </>
             )}
           </MfaGate>
         )}

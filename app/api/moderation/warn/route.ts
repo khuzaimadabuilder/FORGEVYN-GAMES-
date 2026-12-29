@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { needsAssuranceStepUp } from "@/lib/auth-aal";
+import { sendModerationEmail } from "@/lib/email/moderation";
 
 /**
  * POST /api/moderation/warn
@@ -46,18 +47,6 @@ type WarnReport = {
 type ProfileRow = {
   username: string;
 };
-
-function escapeHtml(value: string): string {
-  const replacements: Record<string, string> = {
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
-  };
-
-  return value.replace(/[&<>"']/g, (character) => replacements[character] ?? character);
-}
 
 function setupMessage(error: { code?: string }): string | null {
   if (
@@ -287,14 +276,8 @@ export async function POST(request: Request) {
     .replace(/[\r\n]+/g, " ")
     .slice(0, 160);
 
-  const messageHtml = escapeHtml(message).replace(/\r?\n/g, "<br />");
-  const safeTitle = escapeHtml(game.title);
-  const safeUsername = escapeHtml(creatorUsername);
-  const safeReason = escapeHtml(reasonLabel);
-
-  const text = [
+  const emailParagraphs = [
     `Hi @${creatorUsername},`,
-    "",
     `A moderator reviewed a report about your game "${game.title}" on ForgeVyn.`,
     `Report reason: ${reasonLabel}`,
     "",
@@ -302,30 +285,7 @@ export async function POST(request: Request) {
     message,
     "",
     "Please review and update the game. Repeated violations may result in the game being removed.",
-    "",
-    "— ForgeVyn Moderation",
-  ].join("\n");
-
-  const html = `<!doctype html>
-<html>
-  <body style="margin:0;background:#060913;color:#e2e8f0;font-family:Arial,Helvetica,sans-serif;line-height:1.6">
-    <div style="max-width:560px;margin:0 auto;padding:32px 24px">
-      <div style="border:1px solid rgba(255,255,255,0.10);border-radius:18px;background:#0b1424;padding:24px">
-        <p style="margin:0 0 8px;color:#22c55e;font-size:12px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase">ForgeVyn moderation</p>
-        <h1 style="margin:0 0 16px;color:#ffffff;font-size:22px">Warning about your game</h1>
-        <p style="margin:0 0 12px">Hi @${safeUsername},</p>
-        <p style="margin:0 0 12px">A moderator reviewed a report about your game <strong style="color:#ffffff">${safeTitle}</strong> on ForgeVyn.</p>
-        <p style="margin:0 0 12px"><strong style="color:#ffffff">Report reason:</strong> ${safeReason}</p>
-        <div style="margin:18px 0;border-left:3px solid #22c55e;border-radius:0 10px 10px 0;background:rgba(34,197,94,0.08);padding:14px 16px">
-          <p style="margin:0 0 6px;color:#86efac;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.12em">Moderator message</p>
-          <p style="margin:0;white-space:normal">${messageHtml}</p>
-        </div>
-        <p style="margin:0 0 12px">Please review and update the game. Repeated violations may result in the game being removed from ForgeVyn.</p>
-        <p style="margin:24px 0 0;color:#94a3b8;font-size:13px">— ForgeVyn Moderation</p>
-      </div>
-    </div>
-  </body>
-</html>`;
+  ];
 
   let emailSent = false;
   let emailWarning: string | null = null;
@@ -365,33 +325,19 @@ export async function POST(request: Request) {
       emailWarning =
         "Warning saved to the developer's notifications. Email is not configured for this server.";
     }
-  } else {
-    const resendResponse = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: [targetEmail],
-        subject: finalSubject,
-        html,
-        text,
-      }),
+  } else if (targetEmail) {
+    const result = await sendModerationEmail({
+      to: targetEmail,
+      kind: "warning",
+      subject: finalSubject,
+      heading: `Warning about your game: ${game.title}`,
+      paragraphs: emailParagraphs,
+      dedupeKey: `${game.id}:${report.id}`,
     });
-
-    if (!resendResponse.ok) {
-      const providerError = (await resendResponse
-        .json()
-        .catch(() => null)) as { message?: string } | null;
-
-      emailWarning = providerError?.message
-        ? `Warning saved to notifications. Email failed: ${providerError.message}`
-        : "Warning saved to notifications. Email failed — check RESEND_FROM_EMAIL and your verified domain.";
-    } else {
-      emailSent = true;
-    }
+    emailSent = result.sent;
+    emailWarning = result.warning
+      ? `Warning saved to notifications. ${result.warning}`
+      : null;
   }
 
   const { error: logError } = await supabase.from("moderation_actions").insert({

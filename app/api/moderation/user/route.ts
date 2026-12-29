@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { getAdminSupabase } from "@/lib/supabase/admin";
 import { needsAssuranceStepUp } from "@/lib/auth-aal";
+import { sendModerationEmail } from "@/lib/email/moderation";
 
 /**
  * POST /api/moderation/user
@@ -33,17 +34,6 @@ function text(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
-function escapeHtml(value: string): string {
-  const replacements: Record<string, string> = {
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
-  };
-  return value.replace(/[&<>"']/g, (char) => replacements[char] ?? char);
-}
-
 function setupMessage(code?: string): string | null {
   if (
     code === "42P01" ||
@@ -54,29 +44,6 @@ function setupMessage(code?: string): string | null {
     return "Moderation isn't set up yet. Run supabase/safety-batch.sql in the Supabase SQL editor.";
   }
   return null;
-}
-
-async function sendEmail(to: string, subject: string, message: string) {
-  const key = process.env.RESEND_API_KEY;
-  const from = process.env.RESEND_FROM_EMAIL;
-  if (!key || !from || !to) return false;
-
-  const safeSubject = subject.replace(/[\r\n]+/g, " ").slice(0, 150) || "ForgeVyn moderation notice";
-  const html = `<div style="font-family:system-ui,sans-serif;line-height:1.6"><h2>${escapeHtml(safeSubject)}</h2><p>${escapeHtml(message).replace(/\n/g, "<br>")}</p></div>`;
-
-  try {
-    const response = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${key}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ from, to: [to], subject: safeSubject, html, text: message }),
-    });
-    return response.ok;
-  } catch {
-    return false;
-  }
 }
 
 export async function POST(request: Request) {
@@ -255,8 +222,16 @@ export async function POST(request: Request) {
         target_user_id: targetUserId,
       });
       if (typeof emailRow === "string" && emailRow) {
-        emailSent = await sendEmail(emailRow, title, bodyText);
-        if (!emailSent) warnings.push("The email could not be sent.");
+        const result = await sendModerationEmail({
+          to: emailRow,
+          kind: action === "ban" ? "ban" : "warning",
+          subject: title,
+          heading: title,
+          paragraphs: bodyText.split("\n"),
+          dedupeKey: `${reportType}:${reportId}:${action}`,
+        });
+        emailSent = result.sent;
+        if (!emailSent) warnings.push(result.warning ?? "The email could not be sent.");
       }
     }
   }

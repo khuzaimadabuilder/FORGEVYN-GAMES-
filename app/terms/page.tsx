@@ -48,12 +48,25 @@ export default function TermsPage() {
         </section>
 
         <section>
-          <h2 className="text-base font-semibold text-white">4. Earnings</h2>
+          <h2 className="text-base font-semibold text-white">4. Earnings, taxes and payouts</h2>
           <p className="mt-1.5">
-            Creator earnings depend on real engagement and ad revenue.
-            Manipulating plays, clicks or impressions can forfeit earnings.
-            Monetization requires 10,000 plays and 10,000 minutes of active play
-            time, plus review.
+            Creator earnings depend on real engagement and ad revenue, split
+            between the platform and a developer pool based on verified ad
+            points. Manipulating plays, clicks or impressions can forfeit
+            earnings. Monetization requires 10,000 plays and 10,000 minutes of
+            active play time, plus manual approval. Only approved developers can
+            access payout coordination and receipt uploads.
+          </p>
+          <p className="mt-2">
+            <strong className="text-white">Taxes will be applied later</strong>{" "}
+            according to your country of tax residency and applicable withholding
+            rules. Amounts displayed in Studio are estimates before tax and are
+            not final after-tax payouts. All payouts are subject to review and
+            adjustment against final ad-network reports, including deductions
+            for invalid traffic or refunds. The minimum payout is $50, and
+            earnings attached to games that are deleted or banned are forfeited.
+            Developers may be asked to provide invoices, tax residency documents
+            and payout receipts.
           </p>
         </section>
 

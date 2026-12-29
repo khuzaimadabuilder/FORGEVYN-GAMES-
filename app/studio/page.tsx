@@ -8,11 +8,19 @@ import { DeveloperSettingsPanel } from "@/components/developer-settings-panel";
 import { MfaGate } from "@/components/mfa-gate";
 import { StudioLibrary } from "@/components/studio-library";
 import { StudioEarnings } from "@/components/studio-earnings";
+import { StudioMonetizationInbox } from "@/components/studio-monetization-inbox";
 import { StudioAnalytics } from "@/components/studio-analytics";
 import { StudioRules } from "@/components/studio-rules";
 import { StarterGallery } from "@/components/starter-gallery";
 
-type StudioTab = "rules" | "starters" | "library" | "earnings" | "analytics" | "dev";
+type StudioTab =
+  | "rules"
+  | "starters"
+  | "library"
+  | "earnings"
+  | "analytics"
+  | "dev"
+  | "payouts";
 
 const TIER_LABELS: Record<string, string> = {
   free: "Free",
@@ -65,10 +73,15 @@ export default function StudioPage() {
 
   const tierLabel = TIER_LABELS[developer.tier] ?? developer.tier;
 
+  const isMonetized = developer.monetization_status === "approved";
+
   const tabs: Array<{ value: StudioTab; label: string }> = [
     { value: "library", label: "Game Library" },
     { value: "earnings", label: "Earnings" },
     { value: "analytics", label: "Analytics" },
+    ...(isMonetized
+      ? [{ value: "payouts" as StudioTab, label: "Moderation inbox" }]
+      : []),
     { value: "dev", label: "Dev Settings" },
   ];
   const resourceTabs: Array<{ value: StudioTab; label: string }> = [
@@ -182,6 +195,8 @@ export default function StudioPage() {
           <StudioAnalytics developerId={developer.id} />
         ) : tab === "dev" ? (
           <DeveloperSettingsPanel developer={developer} />
+        ) : tab === "payouts" ? (
+          <StudioMonetizationInbox devId={developer.id} approved={isMonetized} />
         ) : (
           <StudioRules />
         )}

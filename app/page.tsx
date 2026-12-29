@@ -1774,6 +1774,7 @@ function ReactionButton({
 type AdRequest = {
   kind: "revive" | "reward";
   rewardType?: string;
+  requestId: string;
 };
 
 type GameSignal = {
@@ -1809,7 +1810,9 @@ function GamePlayer({
 
   const [frameKey, setFrameKey] = useState(0);
   const [frameError, setFrameError] = useState<string | null>(null);
+  const { showToast } = useToast();
   const [adRequest, setAdRequest] = useState<AdRequest | null>(null);
+  const [adBusy, setAdBusy] = useState(false);
   const [signal, setSignal] = useState<GameSignal | null>(null);
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -2052,7 +2055,9 @@ function GamePlayer({
     if (!iframeRef.current) return;
 
     function onMessage(event: MessageEvent) {
+      // srcDoc games have an opaque ("null") origin; reject anything else.
       if (event.source !== iframeRef.current?.contentWindow) return;
+      if (event.origin !== "null") return;
 
       const data = event.data as {
         source?: unknown;
@@ -2091,7 +2096,14 @@ function GamePlayer({
             ? detail.rewardType.slice(0, 60)
             : undefined;
 
-        setAdRequest({ kind, rewardType });
+        setAdRequest({
+          kind,
+          rewardType,
+          requestId:
+            typeof crypto !== "undefined" && "randomUUID" in crypto
+              ? crypto.randomUUID()
+              : `ad-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        });
         return;
       }
 
@@ -2210,28 +2222,64 @@ function GamePlayer({
     );
   }
 
-  function grantAdReward() {
-    if (!adRequest) return;
+  async function grantAdReward() {
+    if (!adRequest || adBusy) return;
 
-    void supabase.rpc("record_ad_hook_event", {
-      p_game_id: game.id,
-      p_kind: adRequest.kind,
-    });
+    const pending = adRequest;
+    setAdBusy(true);
 
-    iframeRef.current?.contentWindow?.postMessage(
-      {
-        source: "forgevyn-host",
-        type: "REWARD_GRANTED",
-        detail: {
-          granted: true,
-          kind: adRequest.kind,
-          rewardType: adRequest.rewardType ?? null,
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+
+      if (!token) {
+        showToast("Sign in to receive an ad reward.", "error");
+        return;
+      }
+
+      // Only server-side intent/receipts; no client-supplied points, amounts,
+      // or legacy balance writes.
+      const response = await fetch("/api/ads/reward-intent", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
         },
-      },
-      "*",
-    );
+        body: JSON.stringify({
+          gameId: game.id,
+          kind: pending.kind,
+          requestId: pending.requestId,
+        }),
+      });
 
-    setAdRequest(null);
+      const result = (await response.json().catch(() => null)) as
+        | { ok?: boolean; receipt?: string; error?: string }
+        | null;
+
+      if (!response.ok || !result?.ok || !result.receipt) {
+        showToast(result?.error ?? "Could not verify this ad reward.", "error");
+        return;
+      }
+
+      iframeRef.current?.contentWindow?.postMessage(
+        {
+          source: "forgevyn-host",
+          type: "REWARD_GRANTED",
+          detail: {
+            granted: true,
+            kind: pending.kind,
+            rewardType: pending.rewardType ?? null,
+          },
+        },
+        "*",
+      );
+
+      setAdRequest(null);
+    } catch {
+      showToast("Could not verify this ad reward. Try again.", "error");
+    } finally {
+      setAdBusy(false);
+    }
   }
 
   function reportLoadFailure() {
@@ -2406,10 +2454,11 @@ function GamePlayer({
                       <button
                         type="button"
                         onClick={grantAdReward}
-                        className="flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-[#04120a] transition hover:brightness-110"
+                        disabled={adBusy}
+                        className="flex items-center gap-2 rounded-xl bg-accent px-4 py-2.5 text-sm font-semibold text-[#04120a] transition hover:brightness-110 disabled:opacity-60"
                       >
                         <Play className="h-4 w-4 fill-current" />
-                        Grant reward
+                        {adBusy ? "Verifying…" : "Grant reward"}
                       </button>
                       <button
                         type="button"
