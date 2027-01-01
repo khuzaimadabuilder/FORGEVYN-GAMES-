@@ -300,3 +300,4 @@ Canonical combined schema: **`supabase/schema.sql`** (25+ numbered sections, saf
 - **Services used:** Supabase (PostgREST/Postgres), Cloudflare Workers (deploy).
 - **Database / deploy:** no SQL changes; migration `supabase/monetization-foundation.sql` already applied. Cloudflare Worker deploy to follow.
 - **Verification:** live PostgREST checks confirmed the new column selects (`developer_profiles` without `requested_at`, `profiles`, `monetization_applications` service-role only) have no ambiguity errors; `npm run lint` PASS, `npx tsc --noEmit` PASS, `npm run build` PASS; `games/ads/monetag-sw.js` remains unmerged and inactive.
+- **Pushed & deployed:** commit `96e4419` pushed to `origin/main` (initial deploy failed on Cloudflare auth/token expiry; `wrangler whoami` then succeeded and deploy completed): Cloudflare Worker `forgevyn-games` deployed, version `3fdb127f-c4b1-491f-a745-83e0b2925d07`.
