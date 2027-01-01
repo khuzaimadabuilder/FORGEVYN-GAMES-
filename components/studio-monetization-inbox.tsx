@@ -17,6 +17,7 @@ import {
   resolveReceiptUrl,
   uploadReceipts,
 } from "@/lib/moderation/client";
+import { PAYOUT_BUCKET, SUPPORT_BUCKET } from "@/lib/moderation/monetization";
 import type {
   MonetizationThreadEntry,
   PayoutLogEntry,
@@ -27,12 +28,20 @@ type InboxData = {
   payouts: PayoutLogEntry[];
 };
 
-function ReceiptThumbs({ paths, devId }: { paths: string[]; devId: string }) {
+function ReceiptThumbs({
+  paths,
+  devId,
+  bucket,
+}: {
+  paths: string[];
+  devId: string;
+  bucket?: string;
+}) {
   const [urls, setUrls] = useState<string[]>([]);
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all(paths.map((path) => resolveReceiptUrl(path, devId))).then(
+    void Promise.all(paths.map((path) => resolveReceiptUrl(path, devId, bucket))).then(
       (resolved) => {
         if (!cancelled) setUrls(resolved.filter((url): url is string => Boolean(url)));
       },
@@ -40,7 +49,7 @@ function ReceiptThumbs({ paths, devId }: { paths: string[]; devId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [paths.join("|"), devId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [paths.join("|"), devId, bucket]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (urls.length === 0) return null;
 
@@ -124,7 +133,12 @@ export function StudioMonetizationInbox({
     try {
       let receipts: string[] = [];
       if (files.length > 0) {
-        const upload = await uploadReceipts(devId, files);
+        const threadId =
+          data.thread.find((entry) => entry.threadId)?.threadId ?? undefined;
+        const upload = await uploadReceipts(devId, files, {
+          kind: "mod_support",
+          threadId,
+        });
         if (upload.error) {
           showToast(upload.error, "error");
           return;
@@ -139,7 +153,11 @@ export function StudioMonetizationInbox({
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ text, receipts }),
+        body: JSON.stringify({
+          text,
+          receipts,
+          threadId: data.thread.find((entry) => entry.threadId)?.threadId,
+        }),
       });
       const result = (await response.json().catch(() => null)) as
         | { ok?: boolean; error?: string }
@@ -199,7 +217,11 @@ export function StudioMonetizationInbox({
                     {entry.text}
                   </p>
                 )}
-                <ReceiptThumbs paths={entry.receipts} devId={devId} />
+                <ReceiptThumbs
+                  paths={entry.receipts}
+                  devId={devId}
+                  bucket={entry.receiptBucket ?? SUPPORT_BUCKET}
+                />
               </div>
             ))
           )}
@@ -262,8 +284,8 @@ export function StudioMonetizationInbox({
           Payout history
         </div>
         <p className="mt-1 text-[11px] text-slate-500">
-          Payouts are subject to review and adjustment. Taxes will be applied
-          later based on your country.
+          The 35/65 split is calculated pre-tax. Taxes are withheld at payout time
+          based on your country; payouts are subject to review and adjustment.
         </p>
         <div className="mt-4 space-y-2">
           {data.payouts.length === 0 ? (
@@ -278,14 +300,24 @@ export function StudioMonetizationInbox({
                   <span className="text-[11px] text-slate-400">
                     {formatReceiptDate(payout.createdAt)}
                   </span>
-                  <span className="text-sm font-semibold text-accent">
-                    ${payout.amount.toFixed(2)}
-                  </span>
+                  <div className="text-right">
+                    <span className="text-sm font-semibold text-accent">
+                      ${(payout.netPaidAmount ?? payout.amount).toFixed(2)}
+                    </span>
+                    <p className="text-[10px] text-slate-500">
+                      {payout.status} · gross ${payout.grossAmount.toFixed(2)} · tax{" "}
+                      ${payout.taxWithheldAmount.toFixed(2)}
+                    </p>
+                  </div>
                 </div>
                 {payout.note && (
                   <p className="mt-1 text-[11px] text-slate-400">{payout.note}</p>
                 )}
-                <ReceiptThumbs paths={payout.receiptPaths} devId={devId} />
+                <ReceiptThumbs
+                  paths={payout.receiptPaths}
+                  devId={devId}
+                  bucket={PAYOUT_BUCKET}
+                />
               </div>
             ))
           )}

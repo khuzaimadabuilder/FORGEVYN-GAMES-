@@ -11,10 +11,13 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase/client";
 import { useAuth } from "@/components/auth-modal";
+import { confirmDialog } from "@/components/confirm-dialog";
+import { useToast } from "@/components/toast";
 import { formatStorage } from "@/lib/storage";
 
-const REQUIRED_PLAYS = 10_000;
-const REQUIRED_SECONDS = 600_000;
+const REQUIRED_ADS_FOUNDING = 5_000;
+const REQUIRED_ADS_STANDARD = 10_000;
+const MIN_PAYOUT = 50;
 
 type PlayStat = {
   game_id: string;
@@ -51,8 +54,11 @@ function formatMinutes(seconds: number): string {
 
 export function StudioEarnings() {
   const { developer, refreshDeveloper } = useAuth();
+  const { showToast } = useToast();
 
   const [balance, setBalance] = useState(0);
+  const [adsPlayed, setAdsPlayed] = useState(0);
+  const [totalPoints, setTotalPoints] = useState(0);
   const [stats, setStats] = useState<PlayStat[]>([]);
   const [ledger, setLedger] = useState<LedgerRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -91,6 +97,8 @@ export function StudioEarnings() {
         const result = (await response.json().catch(() => null)) as
           | {
               balance?: unknown;
+              adsPlayed?: number;
+              totalPoints?: number;
               stats?: PlayStat[];
               ledger?: LedgerRow[];
               error?: string;
@@ -103,6 +111,8 @@ export function StudioEarnings() {
           setError(result?.error ?? "Could not load earnings.");
         } else {
           setBalance(num(result.balance));
+          setAdsPlayed(num(result.adsPlayed));
+          setTotalPoints(num(result.totalPoints));
           setStats(result.stats ?? []);
           setLedger(result.ledger ?? []);
         }
@@ -122,13 +132,12 @@ export function StudioEarnings() {
 
   if (!developer) return null;
 
-  const totalPlays = stats.reduce((sum, row) => sum + num(row.plays), 0);
-  const totalSeconds = stats.reduce(
-    (sum, row) => sum + num(row.active_play_seconds),
-    0,
-  );
-  const eligible = totalPlays >= REQUIRED_PLAYS && totalSeconds >= REQUIRED_SECONDS;
+  const requiredAds = developer.is_founding_dev
+    ? REQUIRED_ADS_FOUNDING
+    : REQUIRED_ADS_STANDARD;
+  const eligible = adsPlayed >= requiredAds;
   const status = developer.monetization_status ?? "pending";
+  const isMonetized = developer.is_monetized || status === "approved";
 
   async function requestMonetization() {
     if (busy || !eligible) return;
@@ -137,7 +146,10 @@ export function StudioEarnings() {
     setError(null);
     setNotice(null);
 
-    const { data, error: rpcError } = await supabase.rpc("request_monetization");
+    const { error: rpcError } = await supabase.rpc(
+      "submit_monetization_application",
+      { p_country_code: null, p_applicant_note: "" },
+    );
 
     setBusy(false);
 
@@ -146,12 +158,39 @@ export function StudioEarnings() {
       return;
     }
 
-    setNotice(
-      data === "approved"
-        ? "Monetization is already approved."
-        : "Monetization requested — it is now awaiting review.",
-    );
+    setNotice("Monetization requested — it is now awaiting review.");
     refreshDeveloper();
+    refresh();
+  }
+
+  async function requestPayout() {
+    if (busy || !isMonetized || balance < MIN_PAYOUT) return;
+
+    const confirmed = await confirmDialog({
+      title: "Request a payout?",
+      message: `Your current balance is ${formatMoney(balance)}. Taxes will be applied at payout time and the payout is subject to review. Minimum payout is ${formatMoney(MIN_PAYOUT)}.`,
+      confirmLabel: "Request payout",
+    });
+    if (!confirmed) return;
+
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+
+    const { error: rpcError } = await supabase.rpc("request_payout_v2", {
+      p_payout_method: "manual",
+      p_payout_destination_ref: "",
+      p_country_code: null,
+    });
+
+    setBusy(false);
+
+    if (rpcError) {
+      showToast(rpcError.message, "error");
+      return;
+    }
+
+    showToast("Payout requested. Moderation will review and settle taxes.", "success");
     refresh();
   }
 
@@ -180,16 +219,17 @@ export function StudioEarnings() {
         </div>
 
         <div className="mt-4 rounded-xl border border-amber-400/25 bg-amber-400/5 px-4 py-3 text-xs text-amber-200">
-          Earnings settlement is paused while the new ad-point program is being
-          reviewed. Balances and previous ledger rows are read-only; nothing in
-          the app can credit your balance or submit point totals.
+          35% goes to the platform and 65% to the developer ad-point pool
+          <strong> before tax</strong>. Taxes are handled at payout time based on
+          your country, not pre-split from the ad pool. Balances are server-only;
+          nothing in the app can credit your balance or submit point totals.
         </div>
 
         <div className="mt-5 grid gap-3 sm:grid-cols-3">
           <div className="rounded-xl border border-white/[0.06] bg-black/20 p-4">
             <p className="flex items-center gap-1.5 text-xs text-slate-400">
               <BadgeDollarSign className="h-3.5 w-3.5 text-accent" />
-              Balance
+              Pre-tax balance
             </p>
             <p className="mt-2 text-xl font-semibold text-white">
               {formatMoney(balance)}
@@ -198,44 +238,45 @@ export function StudioEarnings() {
           <div className="rounded-xl border border-white/[0.06] bg-black/20 p-4">
             <p className="flex items-center gap-1.5 text-xs text-slate-400">
               <Play className="h-3.5 w-3.5 text-accent" />
-              Total plays
+              Verified ads played
             </p>
             <p className="mt-2 text-xl font-semibold text-white">
-              {totalPlays.toLocaleString("en-US")}
+              {adsPlayed.toLocaleString("en-US")}
             </p>
           </div>
           <div className="rounded-xl border border-white/[0.06] bg-black/20 p-4">
             <p className="flex items-center gap-1.5 text-xs text-slate-400">
               <Clock3 className="h-3.5 w-3.5 text-accent" />
-              Active play time
+              Ad points
             </p>
             <p className="mt-2 text-xl font-semibold text-white">
-              {formatMinutes(totalSeconds)} min
+              {Math.round(totalPoints).toLocaleString("en-US")}
             </p>
           </div>
         </div>
 
         <div className="mt-5 rounded-xl border border-white/[0.06] bg-black/20 p-4">
           <div className="flex items-center justify-between text-xs">
-            <span className="text-slate-400">Monetization requirements</span>
+            <span className="text-slate-400">Monetization requirement</span>
             <span className={eligible ? "text-accent" : "text-amber-200"}>
               {eligible ? "Eligible" : "Not yet eligible"}
             </span>
           </div>
           <p className="mt-2 text-[11px] text-slate-500">
-            Both thresholds are required: 10,000 plays and 10,000 minutes
-            (600,000 active seconds).
+            {developer.is_founding_dev
+              ? `Founding Devs qualify at ${REQUIRED_ADS_FOUNDING.toLocaleString("en-US")} verified ads played.`
+              : `Standard developers qualify at ${REQUIRED_ADS_STANDARD.toLocaleString("en-US")} verified ads played (Founding Devs qualify at 5,000).`}
           </p>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             <Requirement
-              label="Plays"
-              value={totalPlays}
-              required={REQUIRED_PLAYS}
+              label="Verified ads"
+              value={adsPlayed}
+              required={requiredAds}
             />
             <Requirement
-              label="Active minutes"
-              value={Math.floor(totalSeconds / 60)}
-              required={REQUIRED_SECONDS / 60}
+              label="Ad points"
+              value={Math.round(totalPoints)}
+              required={requiredAds}
             />
           </div>
           <button
@@ -255,6 +296,20 @@ export function StudioEarnings() {
                 ? "Request pending"
                 : "Request Monetization"}
           </button>
+
+          {isMonetized && (
+            <button
+              type="button"
+              onClick={requestPayout}
+              disabled={busy || balance < MIN_PAYOUT}
+              className="mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-accent/40 bg-accent/10 text-sm font-semibold text-accent transition hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <BadgeDollarSign className="h-4 w-4" />
+              {balance < MIN_PAYOUT
+                ? `Payout available at ${formatMoney(MIN_PAYOUT)}`
+                : `Request payout (${formatMoney(balance)})`}
+            </button>
+          )}
         </div>
 
         {error && (

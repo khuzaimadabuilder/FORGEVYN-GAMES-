@@ -46,6 +46,9 @@ export type DeveloperProfile = {
   storage_used_bytes: number;
   storage_limit_bytes: number;
   monetization_status: string;
+  is_monetized: boolean;
+  is_founding_dev: boolean;
+  founding_dev_number: number | null;
 };
 
 type AuthContextValue = {
@@ -146,7 +149,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           supabase
             .from("developer_profiles")
             .select(
-              "id, developer_name, team_name, bio, storage_used_bytes, storage_limit_bytes, monetization_status",
+              "id, developer_name, team_name, bio, storage_used_bytes, storage_limit_bytes, monetization_status, is_monetized, is_founding_dev, founding_dev_number",
             )
             .eq("id", userId)
             .maybeSingle(),
@@ -154,12 +157,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (cancelled) return;
 
+        let devResult = developerResult;
+        if (developerResult.error?.code === "PGRST204" ||
+            /column .* does not exist/i.test(developerResult.error?.message ?? "")) {
+          // Graceful fallback before the monetization migration is applied.
+          devResult = await supabase
+            .from("developer_profiles")
+            .select(
+              "id, developer_name, team_name, bio, storage_used_bytes, storage_limit_bytes, monetization_status",
+            )
+            .eq("id", userId)
+            .maybeSingle();
+        }
+
         const profile = profileResult.data;
-        const dev = developerResult.data;
+        const dev = devResult.data;
 
         if (
           profileResult.error ||
-          developerResult.error ||
+          devResult.error ||
           !profile ||
           !dev
         ) {
@@ -178,6 +194,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           storage_used_bytes: Number(dev.storage_used_bytes ?? 0),
           storage_limit_bytes: Number(dev.storage_limit_bytes ?? 0),
           monetization_status: String(dev.monetization_status ?? "pending"),
+          is_monetized: Boolean(dev.is_monetized),
+          is_founding_dev: Boolean(dev.is_founding_dev),
+          founding_dev_number:
+            typeof dev.founding_dev_number === "number"
+              ? dev.founding_dev_number
+              : null,
         });
         setDeveloperLoading(false);
       } catch {

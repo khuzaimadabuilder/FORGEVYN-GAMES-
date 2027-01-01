@@ -50,23 +50,27 @@ export default function TermsPage() {
         <section>
           <h2 className="text-base font-semibold text-white">4. Earnings, taxes and payouts</h2>
           <p className="mt-1.5">
-            Creator earnings depend on real engagement and ad revenue, split
-            between the platform and a developer pool based on verified ad
-            points. Manipulating plays, clicks or impressions can forfeit
-            earnings. Monetization requires 10,000 plays and 10,000 minutes of
-            active play time, plus manual approval. Only approved developers can
-            access payout coordination and receipt uploads.
+            Creator earnings depend on verified ad points: 1 point per 6-scroll
+            feed ad card and 6 points per in-game reward ad. 35% of net ad
+            proceeds goes to the platform and 65% goes to the developer pool,
+            split by points <strong className="text-white">before tax</strong>.
+            Manipulating plays, clicks or impressions can forfeit earnings.
+            Monetization requires 5,000 verified ads played for Founding Devs
+            (the first 100 developers) and 10,000 verified ads played for
+            standard developers, plus manual approval. Only approved developers
+            can access payout coordination and receipt uploads.
           </p>
           <p className="mt-2">
-            <strong className="text-white">Taxes will be applied later</strong>{" "}
-            according to your country of tax residency and applicable withholding
-            rules. Amounts displayed in Studio are estimates before tax and are
-            not final after-tax payouts. All payouts are subject to review and
-            adjustment against final ad-network reports, including deductions
-            for invalid traffic or refunds. The minimum payout is $50, and
-            earnings attached to games that are deleted or banned are forfeited.
-            Developers may be asked to provide invoices, tax residency documents
-            and payout receipts.
+            <strong className="text-white">Taxes are handled at payout time</strong>
+            , not pre-split from the ad pool. Withholding tax and transfer fees
+            are applied when your payout is reviewed and settled according to
+            your country of tax residency and applicable rules. Balances shown
+            in Studio are pre-tax and are not final after-tax payouts. All
+            payouts are subject to review and adjustment against final
+            ad-network reports, including deductions for invalid traffic or
+            refunds. The minimum payout is $50, and earnings attached to games
+            that are deleted or banned are forfeited. Developers may be asked to
+            provide invoices, tax residency documents and payout receipts.
           </p>
         </section>
 

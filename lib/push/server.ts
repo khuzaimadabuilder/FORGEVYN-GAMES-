@@ -21,6 +21,7 @@ export type PushMessage = {
   body: string;
   url?: string;
   tag?: string;
+  source?: "forgevyn";
 };
 
 export type PushSendResult = "sent" | "expired" | "failed" | "unconfigured";
@@ -37,7 +38,9 @@ export async function sendWebPush(
   if (!privateKey || !VAPID_PUBLIC_KEY) return "unconfigured";
 
   try {
-    const payload = new TextEncoder().encode(JSON.stringify(message));
+    const payload = new TextEncoder().encode(
+      JSON.stringify({ source: "forgevyn", ...message }),
+    );
     const body = await encryptPushPayload(
       payload,
       subscription.p256dh,

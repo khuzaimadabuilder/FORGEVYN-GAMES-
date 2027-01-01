@@ -45,7 +45,7 @@ export async function GET(request: Request) {
     return Response.json({ error: "Your session expired. Sign in again." }, { status: 401 });
   }
 
-  const [profileResult, statsResult, ledgerResult] = await Promise.all([
+  const [profileResult, statsResult, ledgerResult, pointsResult] = await Promise.all([
     supabase
       .from("profiles")
       .select("balance")
@@ -62,6 +62,12 @@ export async function GET(request: Request) {
       .eq("creator_id", user.id)
       .order("created_at", { ascending: false })
       .limit(50),
+    // Verified-only ad-point ledger (may not exist until the migration is applied).
+    supabase
+      .from("ad_point_attributions")
+      .select("event_id, attributed_points, ad_point_events!inner(is_verified)")
+      .eq("creator_id", user.id)
+      .eq("ad_point_events.is_verified", true),
   ]);
 
   const error =
@@ -71,11 +77,23 @@ export async function GET(request: Request) {
     return Response.json({ error: error.message }, { status: 500 });
   }
 
+  const rows = (pointsResult.error ? [] : (pointsResult.data ?? [])) as Array<{
+    event_id: string;
+    attributed_points: number | string;
+  }>;
+  const adsPlayed = new Set(rows.map((row) => row.event_id)).size;
+  const totalPoints = rows.reduce(
+    (sum, row) => sum + Number(row.attributed_points ?? 0),
+    0,
+  );
+
   return Response.json({
     ok: true,
     balance: profileResult.data?.balance ?? 0,
     stats: statsResult.data ?? [],
     ledger: ledgerResult.data ?? [],
+    adsPlayed,
+    totalPoints,
     settlementPaused: true,
     legacyFormula: false,
   });

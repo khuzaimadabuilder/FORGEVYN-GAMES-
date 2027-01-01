@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { getAdminSupabase } from "@/lib/supabase/admin";
 
 /**
  * POST /api/ads/reward-intent
@@ -12,7 +13,12 @@ import { createClient } from "@supabase/supabase-js";
  *    The old playtime-weighted settlement is paused pending the owner-approved
  *    ad-point pool design.
  *  - Returns an HMAC-signed, short-lived receipt that the host may use to grant
- *    the in-game reward and that a future backend settle job can verify.
+ *    the in-game reward.
+ *  - Records one server-verified `reward_ad` event (6 points, is_verified=true)
+ *    via record_ad_point_event() after verifying session, game eligibility,
+ *    nonce, rate limits and non-self-play. Future provider S2S postbacks can
+ *    additionally record `feed_card_6scroll` / `reward_ad` events with
+ *    verification_source='s2s_postback' and is_verified=true.
  */
 
 type Body = {
@@ -125,7 +131,7 @@ export async function POST(request: Request) {
   // Only published, non-banned games can produce a verifiable intent.
   const { data: game, error: gameError } = await supabase
     .from("games")
-    .select("id, status, is_banned")
+    .select("id, status, is_banned, creator_id")
     .eq("id", gameId)
     .maybeSingle();
 
@@ -134,6 +140,9 @@ export async function POST(request: Request) {
   }
   if (!game || game.status !== "published" || game.is_banned) {
     return Response.json({ error: "This game is not eligible for rewards." }, { status: 403 });
+  }
+  if (game.creator_id === user.id) {
+    return Response.json({ error: "Self-play does not count toward rewards." }, { status: 403 });
   }
 
   const now = Date.now();
@@ -163,23 +172,64 @@ export async function POST(request: Request) {
   userGameHits.set(rateKey, entry);
   requestNonces.set(requestId, now + REQUEST_TTL_MS);
 
+  const receiptId = crypto.randomUUID();
   const receipt = await signReceipt(
     {
-      rid: crypto.randomUUID(),
+      rid: receiptId,
       uid: user.id,
       gid: gameId,
       kind,
       nonce: requestId,
       iat: Math.floor(now / 1000),
       exp: Math.floor(now / 1000) + 600,
-      rv: "ad-points-draft-v1",
+      rv: "ad-points-v1",
     },
     signingSecret,
   );
 
+  // Server-verified ingestion: only this server can call record_ad_point_event
+  // (requires service_role), and it marks is_verified = true. Client never
+  // supplies points, amounts, country or creator ids.
+  try {
+    const country = (request.headers.get("cf-ipcountry") ?? "").trim().toUpperCase();
+    const ip = (request.headers.get("cf-connecting-ip") ?? "").trim();
+    const hash = async (value: string) =>
+      Array.from(
+        new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))),
+      )
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join("");
+
+    const { error: recordError } = await getAdminSupabase().rpc(
+      "record_ad_point_event",
+      {
+        p_idempotency_key: `fv-reward:${requestId}`,
+        p_event_type: "reward_ad",
+        p_viewer_id: user.id,
+        p_game_id: gameId,
+        p_country_code: /^[A-Z]{2}$/.test(country) ? country : null,
+        p_session_id_hash: await hash(`session:${requestId}:${user.id}`),
+        p_viewer_ip_hash: ip ? await hash(`ip:${ip}:${user.id}`) : "",
+        p_verification_source: "server_session",
+        p_is_verified: true,
+        p_metadata: { receiptId, kind },
+      },
+    );
+
+    if (recordError) {
+      console.warn("[ads/reward-intent] verified point recording failed", {
+        message: recordError.message,
+      });
+    }
+  } catch (error) {
+    console.warn("[ads/reward-intent] verified point recording unavailable", {
+      message: error instanceof Error ? error.message : "unknown",
+    });
+  }
+
   return Response.json({
     ok: true,
     receipt,
-    status: "pending_backend_review",
+    status: "verified",
   });
 }

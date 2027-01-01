@@ -21,6 +21,7 @@ import {
   resolveReceiptUrl,
   uploadReceipts,
 } from "@/lib/moderation/client";
+import { PAYOUT_BUCKET } from "@/lib/moderation/monetization";
 import type {
   MonetizationDevRow,
   MonetizationThreadEntry,
@@ -51,12 +52,20 @@ function money(value: number): string {
   });
 }
 
-function ReceiptThumbs({ paths, devId }: { paths: string[]; devId: string }) {
+function ReceiptThumbs({
+  paths,
+  devId,
+  bucket,
+}: {
+  paths: string[];
+  devId: string;
+  bucket?: string;
+}) {
   const [urls, setUrls] = useState<string[]>([]);
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all(paths.map((path) => resolveReceiptUrl(path, devId))).then(
+    void Promise.all(paths.map((path) => resolveReceiptUrl(path, devId, bucket))).then(
       (resolved) => {
         if (!cancelled) setUrls(resolved.filter((url): url is string => Boolean(url)));
       },
@@ -64,7 +73,7 @@ function ReceiptThumbs({ paths, devId }: { paths: string[]; devId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [paths.join("|"), devId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [paths.join("|"), devId, bucket]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (urls.length === 0) return null;
 
@@ -262,7 +271,14 @@ export function ModerationMonetizationPanel() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-sm font-semibold text-white">@{dev.username}</p>
+                    <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-white">
+                      @{dev.username}
+                      {dev.is_founding_dev && (
+                        <span className="rounded-md border border-amber-400/40 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
+                          Founding Dev #{dev.founding_dev_number}
+                        </span>
+                      )}
+                    </p>
                     <p className="mt-1 text-xs text-slate-400">
                       {dev.total_plays.toLocaleString("en-US")} plays ·{" "}
                       {Math.floor(dev.total_active_seconds / 60).toLocaleString("en-US")} min ·{" "}
@@ -304,7 +320,14 @@ export function ModerationMonetizationPanel() {
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-sm font-semibold text-white">@{dev.username}</p>
+                    <p className="flex flex-wrap items-center gap-2 text-sm font-semibold text-white">
+                      @{dev.username}
+                      {dev.is_founding_dev && (
+                        <span className="rounded-md border border-amber-400/40 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
+                          Founding Dev #{dev.founding_dev_number}
+                        </span>
+                      )}
+                    </p>
                     <p className="mt-1 text-xs text-slate-400">
                       Balance {money(dev.balance)} · {dev.total_plays.toLocaleString("en-US")} plays
                     </p>
@@ -357,11 +380,21 @@ export function ModerationMonetizationPanel() {
                           {payout.note ? ` · ${payout.note}` : ""}
                         </p>
                       </div>
-                      <span className="text-sm font-semibold text-accent">
-                        {money(payout.amount)}
-                      </span>
+                      <div className="text-right">
+                        <span className="text-sm font-semibold text-accent">
+                          {money(payout.netPaidAmount ?? payout.amount)}
+                        </span>
+                        <p className="text-[10px] text-slate-500">
+                          {payout.status} · gross {money(payout.grossAmount)} · tax{" "}
+                          {money(payout.taxWithheldAmount)}
+                        </p>
+                      </div>
                     </div>
-                    <ReceiptThumbs paths={payout.receiptPaths} devId={payout.devId} />
+                    <ReceiptThumbs
+                      paths={payout.receiptPaths}
+                      devId={payout.devId}
+                      bucket={PAYOUT_BUCKET}
+                    />
                   </div>
                 );
               })
@@ -400,7 +433,10 @@ function PayoutForm({
   busy: boolean;
   onSubmit: (payload: {
     devId: string;
-    amount: number;
+    amount?: number;
+    taxJurisdiction?: string;
+    taxRate?: number;
+    externalTxRef?: string;
     note: string;
     receipts: string[];
   }) => Promise<boolean>;
@@ -408,6 +444,9 @@ function PayoutForm({
   const { showToast } = useToast();
   const [devId, setDevId] = useState("");
   const [amount, setAmount] = useState("");
+  const [taxJurisdiction, setTaxJurisdiction] = useState("");
+  const [taxRate, setTaxRate] = useState("");
+  const [externalTxRef, setExternalTxRef] = useState("");
   const [note, setNote] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -420,7 +459,9 @@ function PayoutForm({
     try {
       let receipts: string[] = [];
       if (files.length > 0) {
-        const upload = await uploadReceipts(devId, files);
+        const upload = await uploadReceipts(devId, files, {
+          kind: "payout_receipt",
+        });
         if (upload.error) {
           showToast(upload.error, "error");
           return;
@@ -430,12 +471,16 @@ function PayoutForm({
       const ok = await onSubmit({
         devId,
         amount: Number(amount),
+        taxJurisdiction,
+        taxRate: taxRate === "" ? 0 : Number(taxRate) / 100,
+        externalTxRef,
         note,
         receipts,
       });
       if (ok) {
         setAmount("");
         setNote("");
+        setExternalTxRef("");
         setFiles([]);
       }
     } finally {
@@ -450,8 +495,9 @@ function PayoutForm({
         Log manual payout
       </div>
       <p className="mt-1 text-[11px] text-slate-500">
-        Amounts are checked against the developer&apos;s backend balance. Taxes are
-        applied later and payouts are subject to review/adjustment.
+        The 35/65 split is calculated pre-tax. Withholding tax and fees are
+        applied here at payout time per the developer&apos;s country; payouts are
+        subject to review/adjustment. Minimum payout is $50.
       </p>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -485,6 +531,44 @@ function PayoutForm({
         </label>
       </div>
 
+      <div className="mt-3 grid gap-3 sm:grid-cols-3">
+        <label className="text-xs text-slate-300">
+          Tax jurisdiction
+          <input
+            type="text"
+            maxLength={40}
+            value={taxJurisdiction}
+            onChange={(event) => setTaxJurisdiction(event.target.value)}
+            placeholder="e.g. PK-FBR"
+            className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-[#0b1220] px-3 text-sm text-white"
+          />
+        </label>
+        <label className="text-xs text-slate-300">
+          Withholding tax (%)
+          <input
+            type="number"
+            min="0"
+            max="100"
+            step="0.01"
+            value={taxRate}
+            onChange={(event) => setTaxRate(event.target.value)}
+            placeholder="15"
+            className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-[#0b1220] px-3 text-sm text-white"
+          />
+        </label>
+        <label className="text-xs text-slate-300">
+          External transfer ref
+          <input
+            type="text"
+            maxLength={200}
+            value={externalTxRef}
+            onChange={(event) => setExternalTxRef(event.target.value)}
+            placeholder="Bank / Payoneer ref"
+            className="mt-1.5 h-10 w-full rounded-xl border border-white/10 bg-[#0b1220] px-3 text-sm text-white"
+          />
+        </label>
+      </div>
+
       <label className="mt-3 block text-xs text-slate-300">
         Note (optional)
         <input
@@ -499,17 +583,17 @@ function PayoutForm({
 
       <label className="mt-3 flex w-fit cursor-pointer items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-xs text-slate-300 transition hover:text-white">
         <ImagePlus className="h-4 w-4 text-accent" />
-        Attach receipt images
+        Attach receipt (images or PDF, to payout-receipts)
         <input
           type="file"
-          accept="image/jpeg,image/png,image/webp"
+          accept="image/jpeg,image/png,image/webp,application/pdf"
           multiple
           className="hidden"
           onChange={(event) => setFiles(Array.from(event.target.files ?? []).slice(0, 10))}
         />
       </label>
       {files.length > 0 && (
-        <p className="mt-1.5 text-[11px] text-slate-400">{files.length} image(s) selected</p>
+        <p className="mt-1.5 text-[11px] text-slate-400">{files.length} file(s) selected</p>
       )}
 
       <button
@@ -555,7 +639,15 @@ function ThreadPanel({
     try {
       let receipts: string[] = [];
       if (files.length > 0) {
-        const upload = await uploadReceipts(devId, files);
+        const threadId = visible.find((entry) => entry.threadId)?.threadId ?? "";
+        if (!threadId) {
+          showToast("Send a message first to open a support thread, then attach images.", "info");
+          return;
+        }
+        const upload = await uploadReceipts(devId, files, {
+          kind: "mod_support",
+          threadId,
+        });
         if (upload.error) {
           showToast(upload.error, "error");
           return;
@@ -631,7 +723,11 @@ function ThreadPanel({
                         {entry.text}
                       </p>
                     )}
-                    <ReceiptThumbs paths={entry.receipts} devId={entry.devId} />
+                    <ReceiptThumbs
+                      paths={entry.receipts}
+                      devId={entry.devId}
+                      bucket={entry.receiptBucket}
+                    />
                   </div>
                 ))
               )}

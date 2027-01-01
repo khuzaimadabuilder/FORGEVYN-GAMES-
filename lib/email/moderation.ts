@@ -183,7 +183,7 @@ export function monetizationApprovedParagraphs(username: string): string[] {
     `Hi @${username},`,
     "Your ForgeVyn developer account is now approved for the monetization program.",
     "You can now use the Moderation inbox inside Studio to coordinate payouts and attach receipts.",
-    "Payouts are subject to review and adjustment. Taxes will be applied later according to your country of tax residency, so the amount you see now is not a final after-tax payout.",
+    "The 35% platform / 65% developer ad-point split is calculated before tax. Taxes are handled at payout time according to your country of tax residency, not pre-split from the ad pool, so the pre-tax amount shown in Studio is not your final after-tax payout. Payouts are subject to review and adjustment.",
     "Please read the developer terms before your first payout: https://forgevyn.com/terms",
     "Minimum payout is $50. Earnings from deleted or banned games are forfeited.",
   ];

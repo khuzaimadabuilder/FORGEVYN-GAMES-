@@ -51,6 +51,7 @@ function PublicProfileContent() {
   const [profile, setProfile] = useState<ProfileRow | null>(null);
   const [social, setSocial] = useState<SocialState | null>(null);
   const [isDeveloper, setIsDeveloper] = useState(false);
+  const [foundingDevNumber, setFoundingDevNumber] = useState<number | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,13 +76,28 @@ function PublicProfileContent() {
       getSocialState(row.id),
       supabase
         .from("developer_profiles")
-        .select("id")
+        .select("id, is_founding_dev, founding_dev_number")
         .eq("id", row.id)
         .maybeSingle(),
     ]);
 
+    let devRow = developerResult.data;
+    if (developerResult.error?.code === "PGRST204") {
+      const fallback = await supabase
+        .from("developer_profiles")
+        .select("id")
+        .eq("id", row.id)
+        .maybeSingle();
+      devRow = fallback.data as typeof devRow;
+    }
+
     if (socialState) setSocial(socialState);
-    setIsDeveloper(Boolean(developerResult.data));
+    setIsDeveloper(Boolean(devRow));
+    setFoundingDevNumber(
+      devRow?.is_founding_dev && typeof devRow.founding_dev_number === "number"
+        ? devRow.founding_dev_number
+        : null,
+    );
   }, [username]);
 
   useEffect(() => {
@@ -286,6 +302,11 @@ function PublicProfileContent() {
             {isDeveloper && (
               <span className="rounded-md border border-accent/30 bg-accent/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-accent">
                 Dev
+              </span>
+            )}
+            {foundingDevNumber !== null && (
+              <span className="rounded-md border border-amber-400/40 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200">
+                Founding Dev #{foundingDevNumber}
               </span>
             )}
             {profile.is_private && (

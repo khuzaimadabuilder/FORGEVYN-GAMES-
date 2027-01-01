@@ -280,6 +280,14 @@ export default function ProfilePage() {
                   Dev
                 </span>
               )}
+              {developer?.is_founding_dev && (
+                <span
+                  title="One of the first 100 ForgeVyn developers"
+                  className="rounded-md border border-amber-400/40 bg-amber-400/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-200"
+                >
+                  Founding Dev #{developer.founding_dev_number}
+                </span>
+              )}
               <div className="ml-auto flex items-center gap-2">
                 <button
                   type="button"

@@ -112,6 +112,11 @@ export default function StudioPage() {
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">@{developer.developer_name}</span>
+              {developer.is_founding_dev && (
+                <span className="shrink-0 rounded-full border border-amber-400/40 bg-amber-400/15 px-2 py-0.5 text-[10px] font-semibold text-amber-200">
+                  Founding Dev #{developer.founding_dev_number}
+                </span>
+              )}
             </span>
             <span className="rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-slate-300">
               {tierLabel} tier

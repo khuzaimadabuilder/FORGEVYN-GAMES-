@@ -23,9 +23,10 @@ export default function PrivacyPage() {
             <li>Chat messages in encrypted form, plus who sent them and when.</li>
             <li>Creator data: games you publish, play time and earnings.</li>
             <li>
-              If you are a monetized developer: payout messages and receipt
-              images you attach for moderation, stored in a private bucket and
-              used only to verify payouts.
+              If you are a monetized developer: payout messages, support images
+              and receipts you attach for moderation, stored in private buckets
+              (<code>payout-receipts</code> and <code>mod-support-images</code>)
+              and used only to verify and settle payouts.
             </li>
             <li>Basic technical data needed to run and secure the service.</li>
           </ul>
@@ -35,9 +36,9 @@ export default function PrivacyPage() {
           <h2 className="text-base font-semibold text-white">How we use it</h2>
           <p className="mt-1.5">
             To run ForgeVyn, rank the feed, show your profile, deliver messages,
-            calculate creator earnings, verify payouts and apply taxes when they
-            take effect, prevent abuse and moderate content. We do not sell your
-            personal data.
+            calculate creator earnings, verify payouts and apply withholding
+            taxes at payout time, prevent abuse and moderate content. We do not
+            sell your personal data.
           </p>
         </section>
 

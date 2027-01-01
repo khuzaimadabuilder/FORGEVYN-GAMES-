@@ -41,7 +41,9 @@ export async function registerServiceWorker(): Promise<ServiceWorkerRegistration
   if (!pushSupported()) return null;
 
   try {
-    return await navigator.serviceWorker.register("/sw.js");
+    return await navigator.serviceWorker.register("/sw.js", {
+      updateViaCache: "none",
+    });
   } catch {
     return null;
   }

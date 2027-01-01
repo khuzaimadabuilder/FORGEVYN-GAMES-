@@ -9,10 +9,10 @@ import {
 /**
  * GET/POST /api/studio/monetization-inbox
  *
- * Studio Moderation inbox for approved (monetized) developers only.
- * Unmonetized developers are rejected with 403 and cannot message moderators or
- * attach receipts. Receipt quota (3 images/day) is enforced in
- * /api/moderation/receipts before these paths are accepted here.
+ * Studio Moderation inbox for approved (monetized) developers only. Uses the
+ * backend-authoritative `create_mod_support_thread` and
+ * `send_mod_support_message` RPCs when available, with a graceful fallback to
+ * structured audit notes before the migration is applied.
  */
 
 async function verifyApprovedDeveloper(request: Request) {
@@ -49,11 +49,14 @@ async function verifyApprovedDeveloper(request: Request) {
 
   const { data: dev } = await supabase
     .from("developer_profiles")
-    .select("monetization_status")
+    .select("is_monetized, monetization_status")
     .eq("id", user.id)
     .maybeSingle();
 
-  if (dev?.monetization_status !== "approved") {
+  const approved =
+    Boolean(dev?.is_monetized) || dev?.monetization_status === "approved";
+
+  if (!approved) {
     return {
       error: Response.json(
         { error: "Only monetized developers can message moderation." },
@@ -62,7 +65,7 @@ async function verifyApprovedDeveloper(request: Request) {
     };
   }
 
-  return { user };
+  return { user, supabase };
 }
 
 export async function GET(request: Request) {
@@ -90,10 +93,12 @@ export async function POST(request: Request) {
 
   const body = (await request.json().catch(() => null)) as {
     text?: unknown;
+    threadId?: unknown;
     receipts?: unknown;
   } | null;
 
   const text = typeof body?.text === "string" ? body.text.trim().slice(0, 2000) : "";
+  const threadId = typeof body?.threadId === "string" ? body.threadId : "";
   const rawReceipts = Array.isArray(body?.receipts) ? body.receipts : [];
   const receipts = rawReceipts
     .filter((item): item is string => typeof item === "string" && item.length < 300)
@@ -114,19 +119,84 @@ export async function POST(request: Request) {
     }
   }
 
-  await appendMonetizationEvent(admin, {
-    moderatorId: null,
-    devId: auth.user.id,
-    tag: "thread",
-    payload: {
-      authorId: auth.user.id,
-      authorRole: "dev",
-      text,
-      receipts,
-    },
-  });
+  const attachments = receipts.map((path) => ({
+    storage_path: path,
+    mime_type: path.endsWith(".png")
+      ? "image/png"
+      : path.endsWith(".webp")
+        ? "image/webp"
+        : "image/jpeg",
+    byte_size: 1,
+  }));
 
-  // In-app notice to the moderator roster (no email — free tier is reserved).
+  // Prefer the SQL-enforced 3-images/day and monetized-dev checks.
+  let activeThreadId = threadId;
+  let rpcError: { message: string } | null = null;
+  let sentMessage: unknown = null;
+
+  if (!activeThreadId) {
+    const { data: createdId, error: createError } = await auth.supabase.rpc(
+      "create_mod_support_thread",
+      {
+        p_subject: text.slice(0, 120) || "Payout support",
+        p_body: text || "Receipt attached.",
+      },
+    );
+    if (createError) {
+      rpcError = createError;
+    } else {
+      activeThreadId = String(createdId);
+      if (attachments.length > 0) {
+        const attachResult = await auth.supabase.rpc("send_mod_support_message", {
+          p_thread_id: activeThreadId,
+          p_body: "",
+          p_attachments: attachments,
+        });
+        rpcError = attachResult.error;
+        sentMessage = attachResult.data;
+      }
+    }
+  } else {
+    const result = await auth.supabase.rpc("send_mod_support_message", {
+      p_thread_id: activeThreadId,
+      p_body: text,
+      p_attachments: attachments,
+    });
+    rpcError = result.error;
+    sentMessage = result.data;
+  }
+
+  if (rpcError && !/could not find the function|does not exist/i.test(rpcError.message)) {
+    return Response.json({ error: rpcError.message }, { status: 400 });
+  }
+
+  if (rpcError) {
+    // Pre-migration fallback
+    await appendMonetizationEvent(admin, {
+      moderatorId: null,
+      devId: auth.user.id,
+      tag: "thread",
+      payload: {
+        authorId: auth.user.id,
+        authorRole: "dev",
+        text,
+        receipts,
+      },
+    });
+
+    const { data: mods } = await admin.from("moderators").select("user_id");
+    for (const mod of (mods ?? []) as Array<{ user_id: string }>) {
+      await admin.rpc("create_moderation_notification", {
+        p_user_id: mod.user_id,
+        p_title: "New message from a monetized developer",
+        p_body: text.slice(0, 300) || "A receipt was attached.",
+        p_data: { action: "reply", devId: auth.user.id },
+      });
+    }
+
+    return Response.json({ ok: true });
+  }
+
   const { data: mods } = await admin.from("moderators").select("user_id");
   for (const mod of (mods ?? []) as Array<{ user_id: string }>) {
     await admin.rpc("create_moderation_notification", {
@@ -137,5 +207,5 @@ export async function POST(request: Request) {
     });
   }
 
-  return Response.json({ ok: true });
+  return Response.json({ ok: true, messageId: sentMessage });
 }
