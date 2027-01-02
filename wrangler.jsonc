@@ -13,6 +13,7 @@
   },
   "vars": {
     "VAPID_SUBJECT": "mailto:support@forgevyn.com",
+    "NEXT_PUBLIC_MONETAG_VIGNETTE_ZONE_ID": "12619445",
     "NEXT_PUBLIC_VAPID_PUBLIC_KEY": "BKtTvZS7qP8BXZhjHjQ47GYBl2HFL8gy1g2xcV-XbFZliZv3ABzs_LqgB4h_16AEUI8dZiMfZuzdRNUE-WeOLsQ"
   },
   "main": "vinext/server/fetch-handler",

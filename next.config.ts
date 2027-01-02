@@ -30,6 +30,26 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      {
+        // Feed route only: allow Monetag Vignette (zone 12619445) script,
+        // frame and worker loading without touching /sw.js headers above.
+        source: "/",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value: [
+              "default-src 'self'",
+              "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://n6wxm.com https://challenges.cloudflare.com https://static.cloudflareinsights.com",
+              "frame-src 'self' blob: https://n6wxm.com https://challenges.cloudflare.com",
+              "worker-src 'self' blob: https://n6wxm.com",
+              "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://n6wxm.com https://challenges.cloudflare.com",
+              "img-src 'self' data: blob: https://n6wxm.com https://*.supabase.co",
+              "style-src 'self' 'unsafe-inline' https://n6wxm.com",
+              "font-src 'self' data: https://fonts.gstatic.com",
+            ].join("; "),
+          },
+        ],
+      },
     ];
   },
 };

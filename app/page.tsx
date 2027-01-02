@@ -78,6 +78,12 @@ import {
 } from "@/lib/feed/fyp";
 import { saveLocalSeen } from "@/lib/feed/history";
 import { getFeedSessionId } from "@/lib/feed/signals";
+import { VignetteAdCard } from "@/components/vignette-ad-card";
+import { VIGNETTE_GAMES_PER_AD } from "@/lib/ads/config";
+
+type FeedCard =
+  | { kind: "game"; game: FeedGame }
+  | { kind: "ad"; id: string; groupGameIds: string[] };
 
 /**
  * Discovery Feed
@@ -218,7 +224,7 @@ export default function FeedPage() {
   const { showToast } = useToast();
   const userId = user?.id ?? null;
 
-  const [games, setGames] = useState<FeedGame[]>([]);
+  const [cards, setCards] = useState<FeedCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [activeGame, setActiveGame] = useState<FeedGame | null>(null);
@@ -231,7 +237,7 @@ export default function FeedPage() {
   const [animating, setAnimating] = useState(false);
   const [sliding, setSliding] = useState<{
     direction: 1 | -1;
-    game: FeedGame;
+    card: FeedCard;
   } | null>(null);
   const [fypDebug, setFypDebug] = useState("");
   const [showFypDebug, setShowFypDebug] = useState(false);
@@ -249,8 +255,8 @@ export default function FeedPage() {
   const pendingViewsRef = useRef<Set<string>>(new Set());
   const viewTimerRef = useRef<number | null>(null);
 
-  /** History of selected cards (for back navigation); only index is rendered. */
-  const gamesRef = useRef<FeedGame[]>([]);
+  /** History of selected feed cards (games + every-6th ad); index is rendered. */
+  const cardsRef = useRef<FeedCard[]>([]);
   /** Every eligible game for this feed load; the selector picks one slot at a time. */
   const poolRef = useRef<FeedGame[]>([]);
   const selectorRef = useRef<FypSelector | null>(null);
@@ -277,8 +283,8 @@ export default function FeedPage() {
   const pullRef = useRef(0);
 
   useEffect(() => {
-    gamesRef.current = games;
-  }, [games]);
+    cardsRef.current = cards;
+  }, [cards]);
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -342,8 +348,29 @@ export default function FeedPage() {
       const game = poolRef.current.find((item) => item.id === decision.gameId);
       if (!game) return null;
 
-      gamesRef.current = [...gamesRef.current, game];
-      setGames(gamesRef.current);
+      const nextCards: FeedCard[] = [
+        ...cardsRef.current,
+        { kind: "game", game },
+      ];
+
+      // Every 6 game cards, append one 9:16 Vignette ad card as the 7th slot.
+      const gameCards = nextCards.filter(
+        (card): card is Extract<FeedCard, { kind: "game" }> =>
+          card.kind === "game",
+      );
+      if (gameCards.length % VIGNETTE_GAMES_PER_AD === 0) {
+        const groupGameIds = gameCards
+          .slice(-VIGNETTE_GAMES_PER_AD)
+          .map((card) => card.game.id);
+        nextCards.push({
+          kind: "ad",
+          id: `vignette-${gameCards.length / VIGNETTE_GAMES_PER_AD}-${game.id}`,
+          groupGameIds,
+        });
+      }
+
+      cardsRef.current = nextCards;
+      setCards(cardsRef.current);
       lastDecisionRef.current = {
         gameId: decision.gameId,
         reason: decision.reason,
@@ -384,17 +411,17 @@ export default function FeedPage() {
       const index = activeIndexRef.current;
 
       if (direction === 1) {
-        if (gamesRef.current.length <= index + 1) {
+        if (cardsRef.current.length <= index + 1) {
           if (!appendNext()) return null;
         }
-        const next = gamesRef.current[index + 1];
-        if (next) setSliding({ direction, game: next });
+        const next = cardsRef.current[index + 1];
+        if (next) setSliding({ direction, card: next });
         return next;
       }
 
-      const previous = gamesRef.current[index - 1];
+      const previous = cardsRef.current[index - 1];
       if (!previous) return null;
-      setSliding({ direction, game: previous });
+      setSliding({ direction, card: previous });
       return previous;
     },
     [appendNext],
@@ -414,8 +441,8 @@ export default function FeedPage() {
       slideTimerRef.current = window.setTimeout(() => {
         // The old iframe stays mounted until here: no cut or flicker.
         if (direction === 1) {
-          const outgoing = gamesRef.current[fromIndex];
-          if (outgoing) markSeen(outgoing.id);
+          const outgoing = cardsRef.current[fromIndex];
+          if (outgoing?.kind === "game") markSeen(outgoing.game.id);
         }
 
         activeIndexRef.current = targetIndex;
@@ -588,9 +615,9 @@ export default function FeedPage() {
         );
         seenRef.current = new Set(result.seenIds);
         poolRef.current = result.candidates;
-        const previousQueue = gamesRef.current;
-        gamesRef.current = [];
-        // Do NOT clear `games` here: on refresh the current card stays mounted
+        const previousQueue = cardsRef.current;
+        cardsRef.current = [];
+        // Do NOT clear `cards` here: on refresh the current card stays mounted
         // until the freshly selected one is ready (no "No games yet" flash).
         selectorRef.current = null;
         lastDecisionRef.current = null;
@@ -661,16 +688,16 @@ export default function FeedPage() {
         if (linked && !refresh) {
           selectorRef.current.remove(linked.id);
           selectorRef.current.markSeen(linked.id);
-          gamesRef.current = [linked];
-          setGames([linked]);
+          cardsRef.current = [{ kind: "game", game: linked }];
+          setCards(cardsRef.current);
         } else {
           appendNext(force);
         }
 
         // If reselection failed, keep showing the previous queue rather than
         // blanking the stage.
-        if (gamesRef.current.length === 0 && previousQueue.length > 0) {
-          gamesRef.current = previousQueue;
+        if (cardsRef.current.length === 0 && previousQueue.length > 0) {
+          cardsRef.current = previousQueue;
         }
 
         activeIndexRef.current = 0;
@@ -763,7 +790,9 @@ export default function FeedPage() {
         sessionInteractionsRef.current.shift();
       }
 
-      const position = gamesRef.current.findIndex((item) => item.id === game.id);
+      const position = cardsRef.current.findIndex(
+        (card) => card.kind === "game" && card.game.id === game.id,
+      );
 
       trackFeedEvent({
         userId,
@@ -823,8 +852,12 @@ export default function FeedPage() {
         game.id === gameId ? applyCountDelta(game, kind, amount) : game;
 
       poolRef.current = poolRef.current.map(transform);
-      gamesRef.current = gamesRef.current.map(transform);
-      setGames(gamesRef.current);
+      cardsRef.current = cardsRef.current.map((card) =>
+        card.kind === "game"
+          ? { kind: "game", game: transform(card.game) }
+          : card,
+      );
+      setCards(cardsRef.current);
 
       const updated = poolRef.current.find((game) => game.id === gameId);
       if (updated) selectorRef.current?.updateGame(updated);
@@ -855,8 +888,11 @@ export default function FeedPage() {
       applyCounts(-delta);
       showToast(reactionErrorMessage(requestError), "error");
     } else {
-      const game = gamesRef.current.find((item) => item.id === gameId);
-      if (game) {
+      const gameCard = cardsRef.current.find(
+        (card) => card.kind === "game" && card.game.id === gameId,
+      );
+      if (gameCard?.kind === "game") {
+        const game = gameCard.game;
         if (kind === "liked") {
           trackInteraction(game, wasActive ? "unlike" : "like");
         } else {
@@ -890,22 +926,24 @@ export default function FeedPage() {
   function replaceCurrentCard() {
     appendNext();
 
-    if (gamesRef.current.length === 0) {
+    if (cardsRef.current.length === 0) {
       activeIndexRef.current = 0;
       setActiveIndex(0);
       return;
     }
 
-    activeIndexRef.current = gamesRef.current.length - 1;
+    activeIndexRef.current = cardsRef.current.length - 1;
     setActiveIndex(activeIndexRef.current);
-    setGames(gamesRef.current);
+    setCards(cardsRef.current);
   }
 
   function handleNotInterested(game: FeedGame) {
     trackInteraction(game, "not_interested");
     selectorRef.current?.remove(game.id);
     poolRef.current = poolRef.current.filter((item) => item.id !== game.id);
-    gamesRef.current = gamesRef.current.filter((item) => item.id !== game.id);
+    cardsRef.current = cardsRef.current.filter(
+      (card) => card.kind !== "game" || card.game.id !== game.id,
+    );
     replaceCurrentCard();
     showToast("Got it — we'll show fewer games like this.", "success");
   }
@@ -916,8 +954,8 @@ export default function FeedPage() {
     poolRef.current = poolRef.current.filter(
       (item) => item.creator_id !== game.creator_id,
     );
-    gamesRef.current = gamesRef.current.filter(
-      (item) => item.creator_id !== game.creator_id,
+    cardsRef.current = cardsRef.current.filter(
+      (card) => card.kind !== "game" || card.game.creator_id !== game.creator_id,
     );
     replaceCurrentCard();
     showToast(
@@ -1169,17 +1207,18 @@ export default function FeedPage() {
     if (!activeGame) return;
 
     markSeen(activeGame.id);
-    const decision = appendNext();
-    const next = decision
-      ? gamesRef.current[gamesRef.current.length - 1]
-      : null;
+    appendNext();
+    const lastGameCard = [...cardsRef.current]
+      .reverse()
+      .find((card): card is Extract<FeedCard, { kind: "game" }> => card.kind === "game");
 
-    if (next) {
-      activeIndexRef.current = gamesRef.current.length - 1;
-      setActiveIndex(activeIndexRef.current);
+    if (lastGameCard) {
+      const index = cardsRef.current.lastIndexOf(lastGameCard);
+      activeIndexRef.current = index;
+      setActiveIndex(index);
     }
 
-    setActiveGame(next);
+    setActiveGame(lastGameCard?.game ?? null);
   }
 
   const cardStyle: CSSProperties | undefined =
@@ -1188,7 +1227,11 @@ export default function FeedPage() {
       : undefined;
 
   // Exactly one card is ever rendered: the active slot of the selection queue.
-  const currentGame = games[activeIndex] ?? games[0] ?? null;
+  const currentCard = cards[activeIndex] ?? cards[0] ?? null;
+  const currentGame = currentCard?.kind === "game" ? currentCard.game : null;
+  const slidingGame =
+    sliding?.card.kind === "game" ? sliding.card.game : null;
+  const slidingAd = sliding?.card.kind === "ad" ? sliding.card : null;
 
   return (
     <div className="relative flex flex-1 flex-col">
@@ -1237,15 +1280,15 @@ export default function FeedPage() {
         </button>
       )}
 
-      {loading && !currentGame ? (
+      {loading && !currentCard ? (
         <div className="flex flex-1 items-center justify-center px-4">
           <FeedSkeleton />
         </div>
-      ) : error && !currentGame ? (
+      ) : error && !currentCard ? (
         <div className="flex flex-1 items-center justify-center px-4">
           <FeedError message={error} onRetry={retryFetch} />
         </div>
-      ) : !currentGame ? (
+      ) : !currentCard ? (
         <div className="flex flex-1 items-center justify-center px-4">
           <EmptyState />
         </div>
@@ -1266,56 +1309,68 @@ export default function FeedPage() {
             }}
           >
             <div
-              key={`active-${currentGame.id}`}
+              key={`active-${currentCard.kind === "game" ? currentCard.game.id : currentCard.id}`}
               className="absolute inset-x-0 top-0 flex h-full items-center justify-center px-3 py-2"
             >
-              <ShortsCard
-                game={currentGame}
-                cardStyle={cardStyle}
-                liked={likedIds.has(currentGame.id)}
-                saved={savedIds.has(currentGame.id)}
-                likeDisabled={Boolean(user) && (!reactionsReady || Boolean(pending[`liked:${currentGame.id}`]))}
-                saveDisabled={Boolean(user) && (!reactionsReady || Boolean(pending[`saved:${currentGame.id}`]))}
-                onPlay={() => handlePlay(currentGame)}
-                onLike={() => toggleReaction("liked", currentGame.id)}
-                onSave={() => toggleReaction("saved", currentGame.id)}
-                onTag={openTag}
-                onReport={() => openReport(currentGame)}
-                onComments={() => setCommentsGame(currentGame)}
-                onSeen={() => markSeen(currentGame.id)}
-                onDwell={(ms, opened) => handleCardDwell(currentGame, ms, opened)}
-                onShare={() => handleShare(currentGame)}
-                onNotInterested={() => handleNotInterested(currentGame)}
-                onHideCreator={() => handleHideCreator(currentGame)}
-              />
+              {currentCard.kind === "ad" ? (
+                <div className="h-full w-full max-w-[420px]">
+                  <VignetteAdCard groupGameIds={currentCard.groupGameIds} />
+                </div>
+              ) : (
+                <ShortsCard
+                  game={currentCard.game}
+                  cardStyle={cardStyle}
+                  liked={likedIds.has(currentCard.game.id)}
+                  saved={savedIds.has(currentCard.game.id)}
+                  likeDisabled={Boolean(user) && (!reactionsReady || Boolean(pending[`liked:${currentCard.game.id}`]))}
+                  saveDisabled={Boolean(user) && (!reactionsReady || Boolean(pending[`saved:${currentCard.game.id}`]))}
+                  onPlay={() => handlePlay(currentCard.game)}
+                  onLike={() => toggleReaction("liked", currentCard.game.id)}
+                  onSave={() => toggleReaction("saved", currentCard.game.id)}
+                  onTag={openTag}
+                  onReport={() => openReport(currentCard.game)}
+                  onComments={() => setCommentsGame(currentCard.game)}
+                  onSeen={() => markSeen(currentCard.game.id)}
+                  onDwell={(ms, opened) => handleCardDwell(currentCard.game, ms, opened)}
+                  onShare={() => handleShare(currentCard.game)}
+                  onNotInterested={() => handleNotInterested(currentCard.game)}
+                  onHideCreator={() => handleHideCreator(currentCard.game)}
+                />
+              )}
             </div>
 
             {sliding && (
               <div
-                key={`slide-${sliding.game.id}-${sliding.direction}`}
+                key={`slide-${sliding.card.kind === "game" ? sliding.card.game.id : sliding.card.id}-${sliding.direction}`}
                 className="absolute inset-x-0 flex h-full items-center justify-center px-3 py-2"
                 style={{ top: sliding.direction === 1 ? "100%" : "-100%" }}
                 aria-hidden="true"
               >
-                <ShortsCard
-                  game={sliding.game}
-                  cardStyle={cardStyle}
-                  liked={likedIds.has(sliding.game.id)}
-                  saved={savedIds.has(sliding.game.id)}
-                  likeDisabled={Boolean(user) && (!reactionsReady || Boolean(pending[`liked:${sliding.game.id}`]))}
-                  saveDisabled={Boolean(user) && (!reactionsReady || Boolean(pending[`saved:${sliding.game.id}`]))}
-                  onPlay={() => handlePlay(sliding.game)}
-                  onLike={() => toggleReaction("liked", sliding.game.id)}
-                  onSave={() => toggleReaction("saved", sliding.game.id)}
-                  onTag={openTag}
-                  onReport={() => openReport(sliding.game)}
-                  onComments={() => setCommentsGame(sliding.game)}
-                  onSeen={() => markSeen(sliding.game.id)}
-                  onDwell={(ms, opened) => handleCardDwell(sliding.game, ms, opened)}
-                  onShare={() => handleShare(sliding.game)}
-                  onNotInterested={() => handleNotInterested(sliding.game)}
-                  onHideCreator={() => handleHideCreator(sliding.game)}
-                />
+                {slidingAd ? (
+                  <div className="h-full w-full max-w-[420px]">
+                    <VignetteAdCard groupGameIds={slidingAd.groupGameIds} />
+                  </div>
+                ) : slidingGame ? (
+                  <ShortsCard
+                    game={slidingGame}
+                    cardStyle={cardStyle}
+                    liked={likedIds.has(slidingGame.id)}
+                    saved={savedIds.has(slidingGame.id)}
+                    likeDisabled={Boolean(user) && (!reactionsReady || Boolean(pending[`liked:${slidingGame.id}`]))}
+                    saveDisabled={Boolean(user) && (!reactionsReady || Boolean(pending[`saved:${slidingGame.id}`]))}
+                    onPlay={() => handlePlay(slidingGame)}
+                    onLike={() => toggleReaction("liked", slidingGame.id)}
+                    onSave={() => toggleReaction("saved", slidingGame.id)}
+                    onTag={openTag}
+                    onReport={() => openReport(slidingGame)}
+                    onComments={() => setCommentsGame(slidingGame)}
+                    onSeen={() => markSeen(slidingGame.id)}
+                    onDwell={(ms, opened) => handleCardDwell(slidingGame, ms, opened)}
+                    onShare={() => handleShare(slidingGame)}
+                    onNotInterested={() => handleNotInterested(slidingGame)}
+                    onHideCreator={() => handleHideCreator(slidingGame)}
+                  />
+                ) : null}
               </div>
             )}
           </div>
